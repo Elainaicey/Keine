@@ -68,6 +68,15 @@ security_certificates_menu() { captured=certificates; }
 security_tls_inspect() { captured="tls:$1:$2"; }
 apps_service_detail() { captured="app:$1"; }
 web_menu() { captured=web; }
+users_menu() { captured=users; }
+storage_disks_menu() { captured=disks; }
+transfer_menu() { captured=transfer; }
+
+for new_command in users disks transfer; do
+  main "$new_command"
+  [[ "$captured" == "$new_command" ]] || die '新管理入口分发错误'
+  if (main "$new_command" extra >/dev/null 2>&1); then die '新管理入口接受多余参数'; fi
+done
 
 main web
 [[ "$captured" == web ]] || { printf 'FAIL: web 没有进入反代中心\n' >&2; exit 1; }
@@ -154,7 +163,7 @@ if (main process '1;reboot' >/dev/null 2>&1); then
   exit 1
 fi
 
-for removed_command in health toolkit-doctor users user timer; do
+for removed_command in health toolkit-doctor user timer; do
   if (main "$removed_command" >/dev/null 2>&1); then
     printf 'FAIL: 已精简命令仍可调用：%s\n' "$removed_command" >&2
     exit 1

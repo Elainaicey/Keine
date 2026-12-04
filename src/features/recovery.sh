@@ -63,6 +63,11 @@ recovery_reconcile_file() {
 recovery_restore_file() {
   local entry="$1" path role account
   path="$(<"$entry/path")"
+  if declare -F storage_fstab_restore_guard >/dev/null && [[ "$path" == "$STORAGE_FSTAB" ]]; then storage_fstab_restore_guard || return 1; fi
+  if declare -F user_sudo_path >/dev/null && [[ "$path" == "$USER_SUDO_DIR/90-keine-"* ]]; then
+    user_sudo_restore_guard "$path" || return 1
+    config_file_restore "$path" user_sudo_syntax; return
+  fi
   if [[ "$path" == */.ssh/authorized_keys ]] && declare -F security_ssh_account_for_key_path >/dev/null; then
     account="$(security_ssh_account_for_key_path "$path")" || { warn "无法唯一确认公钥所属账户，保留恢复记录：$path"; return 1; }
     ( SECURITY_SSH_USER="$account"; security_ssh_keys_locked restore )
@@ -99,7 +104,11 @@ recovery_preflight() {
       tuning) tuning_strategy_preflight || failed=1 ;;
       network-runtime)
         case "$(tuning_runtime_status "$entry")" in ready|expired) ;; *) warn "网络运行配置存在冲突：$path"; failed=1 ;; esac ;;
-      file) case "$(changes_file_status "$entry")" in ready|unchanged) ;; *) warn "恢复前发现冲突：$path"; failed=1 ;; esac ;;
+      file)
+        case "$(changes_file_status "$entry")" in ready|unchanged) ;; *) warn "恢复前发现冲突：$path"; failed=1 ;; esac
+        if declare -F storage_fstab_restore_guard >/dev/null && [[ "$path" == "$STORAGE_FSTAB" ]]; then storage_fstab_restore_guard || failed=1; fi
+        if declare -F user_sudo_restore_guard >/dev/null && [[ "$path" == "$USER_SUDO_DIR/90-keine-"* ]]; then user_sudo_restore_guard "$path" || failed=1; fi
+        ;;
       setting)
         current="$(changes_setting_value "$(changes_setting_key "$entry")")" || { failed=1; continue; }
         [[ "$current" == "$(<"$entry/last")" || "$current" == "$(<"$entry/before")" ]] || { warn "设置已被其他工具修改：$path"; failed=1; }

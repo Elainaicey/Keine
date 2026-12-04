@@ -20,17 +20,27 @@ if [[ "${1:-}" == --changed ]]; then
         selected+=(tuning_strategies tuning_runtime tuning_comparison native_recovery cli on_demand) ;;
       src/core/firewall.sh|src/features/security/firewall.sh|src/features/security/firewall/*)
         selected+=(firewall_detection native_firewall security security_policy cli) ;;
+      src/features/security/users.sh|src/features/security/users/*)
+        selected+=(users cli native_recovery uninstall on_demand) ;;
+      src/features/security/transfer.sh)
+        selected+=(transfer ssh_client cli on_demand) ;;
+      src/features/system/disks.sh|src/features/system/disks/*|src/features/system/storage.sh)
+        selected+=(disks storage native_recovery cli on_demand) ;;
+      src/features/system.sh|src/features/system/menu.sh)
+        selected+=(disks storage users cli on_demand) ;;
       src/features/recovery.sh)
-        selected+=(native_recovery tuning_strategies tuning_runtime node_network web forwarding frp ssh_keys) ;;
+        selected+=(users disks native_recovery tuning_strategies tuning_runtime node_network web forwarding frp ssh_keys) ;;
       src/features/security/ssh*.sh|src/features/security/activity.sh|src/features/security/menu.sh|src/features/security.sh)
-        selected+=(security security_policy ssh_keys ssh_accounts ssh_key_options ssh_client cli native_recovery uninstall on_demand) ;;
+        selected+=(security security_policy ssh_keys ssh_accounts ssh_key_options ssh_client transfer users cli native_recovery uninstall on_demand) ;;
       src/features/network/frp.sh|src/features/network/frp/*)
         selected+=(frp cli on_demand) ;;
       src/features/software/releases.sh|config/official-releases.tsv)
         selected+=(releases frp catalog cli) ;;
       src/features/software/catalog/views.sh|config/software.tsv|config/software-effects.tsv)
         selected+=(catalog catalog_ui frp cli) ;;
-      src/features/network/forwarding.sh|src/features/network/forwarding/*|src/features/network.sh|src/features/network/menu.sh)
+      src/features/network/menu.sh)
+        selected+=(transfer ssh_client cli on_demand) ;;
+      src/features/network/forwarding.sh|src/features/network/forwarding/*|src/features/network.sh)
         selected+=(forwarding frp node_network cli) ;;
       scripts/install.sh|install.sh)
         selected+=(toolkit_update uninstall cli) ;;

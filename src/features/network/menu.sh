@@ -71,6 +71,9 @@ network_menu() {
     ui_section "状态与诊断" "accent"
     ui_item 8 "连接与端口"
     ui_item 9 "连通性诊断"
+    ui_section "服务器互联" "primary"
+    ui_item 10 "SSH 出站连接"
+    ui_item 11 "服务器间文件传输"
     ui_menu_footer "返回"
     ui_read_choice choice
     case "$choice" in
@@ -83,6 +86,8 @@ network_menu() {
       7) frp_menu ;;
       8) network_connections_menu ;;
       9) network_diagnostics_menu ;;
+      10) ssh_client_menu ;;
+      11) transfer_menu ;;
       0) return 0 ;;
       *) warn "未知选项"; pause ;;
     esac

@@ -157,6 +157,7 @@ system_disk_usage() {
     ui_action_pair 1 "分类占用" "action" 2 "最大目录" "action"
     ui_action_pair 3 "最大文件" "action" 4 "挂载与 fstab" "action"
     ui_action 5 "已删除占用" "action"
+    ui_action 6 "磁盘挂载与扩容" "action"
     ui_menu_footer "返回"
     ui_read_choice choice
     case "$choice" in
@@ -165,6 +166,7 @@ system_disk_usage() {
       3) system_storage_largest_files ;;
       4) system_storage_mounts_view || true ;;
       5) system_storage_deleted_files ;;
+      6) storage_disks_menu; continue ;;
       0) return 0 ;;
       *) warn "未知选项：$choice"; continue ;;
     esac

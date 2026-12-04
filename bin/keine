@@ -58,6 +58,9 @@ usage() {
   keine updates               查看系统软件包更新清单
   keine system-update         预览并确认更新当前 VPS 系统
   keine storage               显示只读存储概览
+  keine disks                 磁盘挂载、空白设备初始化与扩容
+  keine users                 本地用户与 sudo 管理
+  keine transfer              通过已保存 SSH 连接上传或下载文件
   keine swap                  打开 Swap 生命周期管理
   keine process PID           查看并管理一个进程
   keine software [ID]         打开软件中心或指定软件详情
@@ -180,6 +183,10 @@ main() {
       ((${#arguments[@]} == 0)) || die "system-update 不接受参数"
       platform_detect_identity
       system_update_menu
+      ;;
+    users|disks|transfer)
+      ((${#arguments[@]} == 0)) || die "$command 不接受参数"
+      case "$command" in users) users_menu ;; disks) storage_disks_menu ;; transfer) transfer_menu ;; esac
       ;;
     storage)
       ((${#arguments[@]} == 0)) || die "storage 不接受参数"

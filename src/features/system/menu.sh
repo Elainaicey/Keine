@@ -9,6 +9,7 @@ system_menu() {
     ui_item 2 "系统时区"
     ui_item 3 "时间同步"
     ui_item 4 "终端与美化"
+    ui_item 13 "用户与 sudo"
     ui_section "系统维护" "accent"
     ui_item 5 "系统更新"
     ui_item 6 "软件包健康"
@@ -27,6 +28,7 @@ system_menu() {
       2) system_set_timezone || true ;;
       3) system_time_sync || true ;;
       4) terminal_menu; continue ;;
+      13) users_menu; continue ;;
       5) system_update_menu; continue ;;
       6) system_package_health; continue ;;
       7) system_swap_manage; continue ;;

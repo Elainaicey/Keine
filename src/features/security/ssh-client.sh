@@ -125,6 +125,22 @@ ssh_client_edit() {
   ssh_client_save "$id" "$expected" && ui_success "连接已保存。"
 }
 
+declare -ag SSH_CLIENT_OPTIONS=()
+ssh_client_options() {
+  local root identity_path
+  root="$(ssh_client_root)" || return 1
+  identity_path="${SSH_CLIENT[key]}"
+  ssh_client_key_valid "$identity_path" && ssh_client_safe "$root/known_hosts" || return 1
+  SSH_CLIENT_OPTIONS=(-F /dev/null -o "UserKnownHostsFile=$root/known_hosts" -o StrictHostKeyChecking=ask
+    -o IdentityAgent=none -o IdentitiesOnly=yes -o ForwardAgent=no -o ForwardX11=no
+    -o ClearAllForwardings=yes -o PermitLocalCommand=no -o ControlMaster=no -o ControlPath=none
+    -o ProxyCommand=none -o ProxyJump=none -o UpdateHostKeys=no -o AddKeysToAgent=no
+    -o ConnectTimeout=10 -o ConnectionAttempts=1 -o ServerAliveInterval=30 -o ServerAliveCountMax=3)
+  if [[ "$identity_path" == none ]]; then SSH_CLIENT_OPTIONS+=(-o PubkeyAuthentication=no)
+  else SSH_CLIENT_OPTIONS+=(-i "$identity_path" -o CertificateFile=none -o PreferredAuthentications=publickey); fi
+  SSH_CLIENT_OPTIONS+=(-p "${SSH_CLIENT[port]}")
+}
+
 ssh_client_connect() (
   local id="$1" root identity_path result=0
   local -a options
@@ -135,15 +151,10 @@ ssh_client_connect() (
   ssh_client_key_valid "$identity_path" && ssh_client_safe "$root/known_hosts" || return 1
   (( DRY_RUN == 0 )) || { info "将前台连接 $id；预览不发起网络连接。"; return 0; }
   umask 077
-  options=(-F /dev/null -o "UserKnownHostsFile=$root/known_hosts" -o StrictHostKeyChecking=ask
-    -o IdentityAgent=none -o IdentitiesOnly=yes -o ForwardAgent=no -o ForwardX11=no
-    -o ClearAllForwardings=yes -o PermitLocalCommand=no -o ControlMaster=no -o ControlPath=none
-    -o ProxyCommand=none -o ProxyJump=none -o UpdateHostKeys=no -o AddKeysToAgent=no
-    -o ConnectTimeout=10 -o ConnectionAttempts=1 -o ServerAliveInterval=30 -o ServerAliveCountMax=3)
-  if [[ "$identity_path" == none ]]; then options+=(-o PubkeyAuthentication=no)
-  else options+=(-i "$identity_path" -o CertificateFile=none -o PreferredAuthentications=publickey); fi
+  ssh_client_options || return 1
+  options=("${SSH_CLIENT_OPTIONS[@]}")
   ui_note "本机 root → ${SSH_CLIENT[user]}@${SSH_CLIENT[host]}；首次连接请核对对端主机指纹。exit 返回。"
-  ssh "${options[@]}" -p "${SSH_CLIENT[port]}" -l "${SSH_CLIENT[user]}" -- "${SSH_CLIENT[host]}" || result=$?
+  ssh "${options[@]}" -l "${SSH_CLIENT[user]}" -- "${SSH_CLIENT[host]}" || result=$?
   (( result == 0 )) || warn "SSH 已退出（$result）；主机身份变化时请通过对端控制台核实，工具不会自动清除记录。"
   return "$result"
 )
@@ -214,20 +225,25 @@ ssh_client_delete() (
   ui_success "连接已删除，密钥和主机指纹保留。"
 )
 
+ssh_client_list() {
+  local profile id
+  for profile in "$(ssh_client_root)/profiles/"*.conf; do
+    [[ -e "$profile" || -L "$profile" ]] || continue
+    id="${profile##*/}"; id="${id%.conf}"
+    if ssh_client_load "$id"; then
+      ui_kv "$id" "${SSH_CLIENT[user]} @ ${SSH_CLIENT[host]} · ${SSH_CLIENT[port]} · $([[ "${SSH_CLIENT[key]}" == none ]] && printf 密码 || printf 公钥)"
+    else ui_kv "$(terminal_safe_text "$id")" '配置异常'; fi
+  done
+}
+
 ssh_client_menu() {
-  local action id profile directory
+  local action id directory
   require_root
   ssh_client_root >/dev/null || { warn "root 主目录无效或路径含不支持的字符。"; return 1; }
   while true; do
     ui_page "SSH / 出站连接"
     ui_note "本机发起账户：root。远端账户可为普通用户；不改变本机入站认证。"
-    for profile in "$(ssh_client_root)/profiles/"*.conf; do
-      [[ -e "$profile" || -L "$profile" ]] || continue
-      id="${profile##*/}"; id="${id%.conf}"
-      if ssh_client_load "$id"; then
-        ui_kv "$id" "${SSH_CLIENT[user]} @ ${SSH_CLIENT[host]} · ${SSH_CLIENT[port]} · $([[ "${SSH_CLIENT[key]}" == none ]] && printf 密码 || printf 公钥)"
-      else ui_kv "$(terminal_safe_text "$id")" '配置异常'; fi
-    done
+    ssh_client_list
     ui_action 1 '连接' action
     ui_action 2 '新建连接' action
     ui_action 3 '修改连接' action
@@ -236,6 +252,8 @@ ssh_client_menu() {
     ui_action 5 '生成密钥' action
     ui_action 6 '查看公钥与路径' action
     ui_action 7 '删除未引用的密钥' danger
+    ui_section '文件传输' primary
+    ui_action 8 '服务器间文件传输' action
     ui_menu_footer '返回'; ui_read_choice action
     case "$action" in
       0) return 0 ;;
@@ -256,6 +274,7 @@ ssh_client_menu() {
             ui_kv "$id" "$directory/key"; ssh-keygen -lf "$directory/key.pub"; cat -- "$directory/key.pub"
           else warn "密钥 $id 已变化，保留文件。"; fi
         done ;;
+      8) transfer_menu; continue ;;
       7) id="$(read_input '密钥名称（0 返回）')"; [[ "$id" != 0 ]] || continue; ssh_client_key_delete "$id" || true ;;
       *) warn '未知选项'; continue ;;
     esac

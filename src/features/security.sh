@@ -15,4 +15,6 @@
 . "$ROOT_DIR/src/features/security/ssh-keys.sh"
 . "$ROOT_DIR/src/features/security/ssh-login.sh"
 . "$ROOT_DIR/src/features/security/ssh-client.sh"
+. "$ROOT_DIR/src/features/security/transfer.sh"
+. "$ROOT_DIR/src/features/security/users.sh"
 . "$ROOT_DIR/src/features/security/menu.sh"

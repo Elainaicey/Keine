@@ -8,6 +8,7 @@ security_menu() {
     ui_item 1 "SSH 登录与公钥"
     ui_item 2 "主机防火墙"
     ui_item 3 "Fail2ban 登录防护"
+    ui_item 8 "用户与 sudo"
     ui_section "检查与处置" "accent"
     ui_item 4 "安全基线检查"
     ui_item 5 "公网暴露分析"
@@ -20,6 +21,7 @@ security_menu() {
       1) security_ssh_manage || pause; continue ;;
       2) security_firewall_manage || pause; continue ;;
       3) security_fail2ban || pause; continue ;;
+      8) users_menu; continue ;;
       4) security_audit ;;
       5) security_exposure_analysis || true ;;
       6) security_auth_center; continue ;;
