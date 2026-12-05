@@ -13,7 +13,6 @@ ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." >/dev/null 2>&1 && pwd)
 ui_page() { :; }
 ui_section() { :; }
 ui_action() { :; }
-ui_action_pair() { :; }
 ui_menu_footer() { :; }
 ui_hint() { :; }
 ui_empty() { :; }
@@ -43,5 +42,17 @@ if grep -q 'ordinary message' <<<"$output"; then
   printf 'FAIL: Journal 关键词筛选没有排除不匹配日志\n' >&2
   exit 1
 fi
+
+journalctl() { printf 'access denied\n' >&2; return 1; }
+if output="$(services_journal_query 2>&1)"; then die 'Journal 查询失败却返回了空结果'; fi
+[[ "$output" == *access\ denied* && "$output" == *查询失败* ]] || die 'Journal 没有保留查询失败原因'
+
+read_input() { printf 08; }
+confirm() { :; }
+require_root() { :; }
+audit() { :; }
+run() { printf '%s\n' "$*"; }
+output="$(services_journal_vacuum time 2>&1)"
+[[ "$output" == *--vacuum-time=8d* ]] || die 'Journal 清理天数未按十进制解析'
 
 printf 'PASS: journal\n'

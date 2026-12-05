@@ -9,6 +9,24 @@ process_is_protected() {
   [[ "$pid" == "1" || "$pid" == "$$" || "$pid" == "$PPID" ]]
 }
 
+process_identity() {
+  local pid="$1" record
+  local -a fields
+  valid_pid "$pid" || return 1
+  record="$(cat -- "/proc/$pid/stat" 2>/dev/null)" || return 1
+  # The command name can contain spaces and ')'. Field 3 follows the final ') '.
+  [[ "$record" == "$pid ("*') '* ]] || return 1
+  IFS=' ' read -r -a fields <<<"${record##*) }"
+  [[ "${fields[19]:-}" =~ ^[0-9]+$ ]] || return 1
+  printf '%s' "${fields[19]}"
+}
+
+process_identity_matches() {
+  local observed
+  observed="$(process_identity "$1")" || return 1
+  [[ -n "$2" && "$observed" == "$2" ]]
+}
+
 process_command_line() {
   local pid="$1" command
   command="$(tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null || true)"
@@ -57,9 +75,13 @@ process_files_summary() {
 }
 
 process_signal() {
-  local pid="$1" signal="$2" label command _attempt
+  local pid="$1" signal="$2" identity="${3:-}" label command _attempt
+  valid_pid "$pid" || return 1
+  pid=$((10#$pid))
   process_exists "$pid" || { warn "进程不存在：$pid"; return 1; }
   process_is_protected "$pid" && { warn "拒绝向 PID 1、工具自身或其父进程发送信号。"; return 1; }
+  if [[ -z "$identity" ]]; then identity="$(process_identity "$pid")" || return 1; fi
+  process_identity_matches "$pid" "$identity" || { warn "进程已退出或 PID 已重用，请重新选择。"; return 1; }
   command="$(process_command_line "$pid")"
   case "$signal" in
     TERM) label="SIGTERM（请求优雅退出）" ;;
@@ -74,57 +96,64 @@ process_signal() {
   [[ "$signal" != "KILL" ]] || ui_danger "SIGKILL 不允许进程保存状态或清理资源，只应在 SIGTERM 无效时使用。"
   confirm "向 PID $pid 发送 $label？" || return 0
   require_root
+  process_identity_matches "$pid" "$identity" || { warn "进程已退出或 PID 已重用，请重新选择。"; return 1; }
   run kill "-$signal" "$pid" || { warn "信号发送失败。"; return 1; }
   audit "action=process-signal pid=$pid signal=$signal"
   if [[ "$DRY_RUN" -eq 0 ]]; then
     for _attempt in 1 2 3 4 5; do
-      [[ -d "/proc/$pid" ]] || break
+      process_identity_matches "$pid" "$identity" || break
       sleep 0.2
     done
   fi
-  if [[ "$DRY_RUN" -eq 0 && -d "/proc/$pid" ]]; then
-    warn "信号已发送，但进程目前仍存在；它可能正在退出、成为僵尸进程或由服务管理器重新拉起。"
+  (( DRY_RUN == 0 )) || return 0
+  if process_identity_matches "$pid" "$identity"; then
+    warn "信号已发送，原进程仍存在。请检查是否在等待退出或已成为僵尸进程。"
   else
     ui_success "信号已发送"
   fi
 }
 
 process_set_nice() {
-  local pid="$1" value current
+  local pid="$1" identity="${2:-}" value current
+  valid_pid "$pid" || return 1
+  pid=$((10#$pid))
   process_exists "$pid" || { warn "进程不存在：$pid"; return 1; }
   process_is_protected "$pid" && { warn "拒绝调整 PID 1、工具自身或其父进程的优先级。"; return 1; }
-  current="$(ps -o ni= -p "$pid" 2>/dev/null | tr -d '[:space:]')"
+  if [[ -z "$identity" ]]; then identity="$(process_identity "$pid")" || return 1; fi
+  process_identity_matches "$pid" "$identity" || { warn "进程已退出或 PID 已重用，请重新选择。"; return 1; }
+  current="$(ps -o ni= -p "$pid" 2>/dev/null | tr -d '[:space:]')" || { warn "无法读取进程优先级。"; return 1; }
   value="$(read_input "新的 nice 值（-20 最高，19 最低）" "${current:-0}")"
   valid_nice_value "$value" || { warn "nice 值必须在 -20 到 19 之间。"; return 1; }
+  if [[ "$value" == -* ]]; then value=$((-10#${value#-})); else value=$((10#$value)); fi
   [[ "$value" != "$current" ]] || { warn "进程已经使用 nice=$value。"; return 0; }
   confirm "将 PID $pid 的 nice 从 ${current:-未知} 调整为 $value？" || return 0
   require_root
+  process_identity_matches "$pid" "$identity" || { warn "进程已退出或 PID 已重用，请重新选择。"; return 1; }
   run renice -n "$value" -p "$pid" || { warn "进程优先级调整失败。"; return 1; }
   if [[ "$DRY_RUN" -eq 0 ]]; then
-    current="$(ps -o ni= -p "$pid" 2>/dev/null | tr -d '[:space:]')"
+    process_identity_matches "$pid" "$identity" || { warn "操作后无法确认原进程的优先级。"; return 1; }
+    current="$(ps -o ni= -p "$pid" 2>/dev/null | tr -d '[:space:]')" || { warn "无法核对进程优先级。"; return 1; }
     [[ "$current" == "$value" ]] || { warn "nice 值验证失败，当前为 ${current:-未知}。"; return 1; }
   fi
   audit "action=process-renice pid=$pid nice=$value"
-  ui_success "进程优先级已更新"
+  (( DRY_RUN == 1 )) || ui_success "进程优先级已更新"
 }
 
 system_process_select() {
-  local pid="$1" action user state cpu memory rss elapsed nice threads fds command exe service
-  process_exists "$pid" || { warn "进程不存在：$pid"; return 1; }
-  while process_exists "$pid"; do
-    user="$(ps -o user= -p "$pid" 2>/dev/null | awk '{$1=$1;print}')"
-    state="$(ps -o stat= -p "$pid" 2>/dev/null | awk '{$1=$1;print}')"
-    cpu="$(ps -o %cpu= -p "$pid" 2>/dev/null | tr -d '[:space:]')"
-    memory="$(ps -o %mem= -p "$pid" 2>/dev/null | tr -d '[:space:]')"
-    rss="$(ps -o rss= -p "$pid" 2>/dev/null | tr -d '[:space:]')"
-    elapsed="$(ps -o etime= -p "$pid" 2>/dev/null | awk '{$1=$1;print}')"
-    nice="$(ps -o ni= -p "$pid" 2>/dev/null | tr -d '[:space:]')"
+  local pid="$1" action user state cpu memory rss elapsed nice threads fds command exe service identity snapshot
+  valid_pid "$pid" || return 1
+  pid=$((10#$pid))
+  identity="$(process_identity "$pid")" || { warn "无法读取进程：$pid"; return 1; }
+  while process_identity_matches "$pid" "$identity"; do
+    snapshot="$(LC_ALL=C ps -p "$pid" -o user= -o stat= -o pcpu= -o pmem= -o rss= -o etime= -o ni= 2>/dev/null)" || break
+    IFS=' ' read -r user state cpu memory rss elapsed nice <<<"$snapshot"
     threads="$(awk '/^Threads:/{print $2}' "/proc/$pid/status" 2>/dev/null || true)"
-    fds="$(process_open_fd_count "$pid")"
+    fds="$(process_open_fd_count "$pid")" || fds="—"
     command="$(process_command_line "$pid")"
     exe="$(terminal_safe_text "$(readlink -f "/proc/$pid/exe" 2>/dev/null || true)")"
-    service="$(process_service_unit "$pid")"
-    ui_page "进程详情 / PID $pid" "资源、归属、文件与安全控制"
+    service="$(process_service_unit "$pid" || true)"
+    process_identity_matches "$pid" "$identity" || break
+    ui_page "进程与资源 › PID $pid"
     ui_panel_begin "运行信息"
     ui_panel_kv "用户 / 状态" "${user:-—} / ${state:-—}"
     ui_panel_kv "CPU / 内存" "${cpu:-0}% / ${memory:-0}%"
@@ -136,28 +165,34 @@ system_process_select() {
     ui_panel_kv "可执行文件" "${exe:-—}"
     ui_panel_kv "命令" "$command"
     ui_panel_end
-    ui_section "诊断" "primary"
-    ui_action_pair 1 "文件、套接字与 cgroup" "action" 2 "查看进程树" "action"
-    ui_section "控制" "accent"
-    ui_action_pair 3 "调整 nice 优先级" "warning" 4 "发送 SIGTERM" "warning"
-    ui_action 5 "发送 SIGKILL" "danger" "仅在无法优雅退出时使用"
-    process_is_protected "$pid" && ui_note "PID 1、工具自身和父进程受保护，控制操作不可用。"
+    ui_section "诊断" primary
+    ui_action 1 "文件、套接字与 cgroup" "action"
+    ui_action 2 "查看进程树" "action"
+    ui_section "进程控制" primary
+    if process_is_protected "$pid"; then ui_hint "当前进程受保护。"
+    else
+      ui_action 3 "调整 nice 优先级" action
+      ui_action 4 "请求进程退出（SIGTERM）" warning
+      ui_action 5 "立即终止（SIGKILL）" danger
+    fi
     ui_menu_footer "返回"
     ui_read_choice action
+    [[ "$action" != 0 ]] || return 0
+    process_identity_matches "$pid" "$identity" || break
     case "$action" in
       1) process_files_summary "$pid"; pause ;;
       2)
         if command_exists pstree; then pstree -aps "$pid" 2>/dev/null || true; else ps -o pid,ppid,user,stat,etime,cmd -p "$pid" 2>/dev/null || true; fi
         pause
         ;;
-      3) process_set_nice "$pid" || true; pause ;;
-      4) process_signal "$pid" TERM || true; pause ;;
-      5) process_signal "$pid" KILL || true; pause ;;
-      0) return 0 ;;
-      *) warn "未知选项" ;;
+      3) process_set_nice "$pid" "$identity" || true; pause ;;
+      4) process_signal "$pid" TERM "$identity" || true; pause ;;
+      5) process_signal "$pid" KILL "$identity" || true; pause ;;
+      *) warn "请选择已显示的操作。"; pause ;;
     esac
   done
-  ui_success "PID $pid 已经退出"
+  ui_note "无法继续读取原进程 $pid，返回进程列表。"
+  pause
 }
 
 system_processes() {

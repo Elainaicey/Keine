@@ -95,7 +95,7 @@ services_apply_action() {
     esac
   fi
   audit "action=systemd-$verb unit=$unit"
-  ui_success "$unit：$label已完成"
+  (( DRY_RUN == 1 )) || ui_success "$unit：$label已完成"
 }
 
 services_dependencies_view() {
@@ -130,93 +130,91 @@ services_failure_diagnostics() {
 }
 
 services_select() {
-  local service="${1:-}" action state enabled description substate main_pid restarts started
-  local memory tasks cpu_time result exit_status fragment dropins state_color snapshot
+  local service="${1:-}" action state enabled snapshot property value toggle boot_toggle state_style state_color
+  local -A properties=()
+  local -a fields=(ActiveState UnitFileState Description SubState MainPID NRestarts ActiveEnterTimestamp
+    MemoryCurrent TasksCurrent CPUUsageNSec Result ExecMainStatus FragmentPath DropInPaths)
   if [[ -z "$service" ]]; then
-    ui_hint "输入完整 systemd 服务名，例如 nginx.service 或 ssh.service。"
-    service="$(read_input "服务名" "")"
+    service="$(read_input "systemd 服务名（例如 nginx.service）" "")"
   fi
   [[ -n "$service" ]] || return 0
   valid_service_name "$service" || { warn "服务名格式无效。"; return 1; }
   service_exists "$service" || { warn "没有找到服务：$service"; return 1; }
   while true; do
-    state="$(service_state "$service")"
-    enabled="$(systemctl is-enabled "$service" 2>/dev/null || true)"
-    enabled="${enabled:-disabled}"
-    snapshot="$(unit_properties_snapshot "$service" Description SubState MainPID NRestarts \
-      ActiveEnterTimestamp MemoryCurrent TasksCurrent CPUUsageNSec Result ExecMainStatus \
-      FragmentPath DropInPaths || true)"
-    description="$(unit_snapshot_value "$snapshot" Description 2>/dev/null || true)"
-    substate="$(unit_snapshot_value "$snapshot" SubState 2>/dev/null || true)"
-    main_pid="$(unit_snapshot_value "$snapshot" MainPID 2>/dev/null || true)"
-    restarts="$(unit_snapshot_value "$snapshot" NRestarts 2>/dev/null || true)"
-    started="$(unit_snapshot_value "$snapshot" ActiveEnterTimestamp 2>/dev/null || true)"
-    memory="$(unit_snapshot_value "$snapshot" MemoryCurrent 2>/dev/null || true)"
-    tasks="$(unit_snapshot_value "$snapshot" TasksCurrent 2>/dev/null || true)"
-    cpu_time="$(unit_snapshot_value "$snapshot" CPUUsageNSec 2>/dev/null || true)"
-    result="$(unit_snapshot_value "$snapshot" Result 2>/dev/null || true)"
-    exit_status="$(unit_snapshot_value "$snapshot" ExecMainStatus 2>/dev/null || true)"
-    fragment="$(unit_snapshot_value "$snapshot" FragmentPath 2>/dev/null || true)"
-    dropins="$(unit_snapshot_value "$snapshot" DropInPaths 2>/dev/null || true)"
-    case "$state" in active) state_color="$GREEN" ;; failed) state_color="$RED" ;; *) state_color="$YELLOW" ;; esac
-    ui_page "服务 / $service"
-    ui_panel_begin "服务信息"
-    ui_panel_kv "说明" "$(terminal_safe_text "${description:-—}")"
-    ui_panel_kv "状态" "● $state" "$state_color"
-    ui_panel_kv "子状态" "${substate:-—}"
-    ui_panel_kv "开机启动" "$enabled"
-    ui_panel_kv "主进程 PID" "${main_pid:-0}"
-    ui_panel_kv "重启次数" "${restarts:-0}"
-    ui_panel_kv "进入状态时间" "${started:-—}"
-    ui_panel_end
-    ui_panel_begin "资源与结果"
-    ui_panel_kv "当前内存" "$(services_format_bytes "$memory")"
-    ui_panel_kv "累计 CPU" "$(services_format_cpu_time "$cpu_time")"
-    ui_panel_kv "任务数量" "${tasks:-—}"
-    ui_panel_kv "执行结果" "${result:-—}" "$([[ "$result" == "success" ]] && printf '%s' "$GREEN" || printf '%s' "$YELLOW")"
-    ui_panel_kv "退出状态" "${exit_status:-—}"
-    ui_panel_kv "Unit 文件" "$(terminal_safe_text "${fragment:-—}")"
-    ui_panel_kv "Drop-in" "$(terminal_safe_text "$(services_path_summary "$dropins")")"
-    ui_panel_end
-    ui_section "查看" "primary"
-    ui_action 1 "查看状态" "action"
-    ui_action 2 "查看日志" "action"
-    ui_action 3 "依赖与启动链" "action"
-    ui_action 4 "失败诊断" "$([[ "$state" == "failed" ]] && printf 'danger' || printf 'action')"
-    ui_section "生命周期" "accent"
-    if [[ "$state" == "active" ]]; then
-      ui_action 6 "停止" "danger"
-      ui_action 7 "重启" "warning"
-    else
-      ui_action 5 "启动" "success"
-      ui_action 7 "重启" "warning"
+    properties=()
+    if snapshot="$(unit_properties_snapshot "$service" "${fields[@]}")"; then
+      while IFS='=' read -r property value; do
+        [[ "$property" =~ ^[A-Za-z][A-Za-z0-9]*$ ]] || continue
+        properties["$property"]="$value"
+      done <<<"$snapshot"
     fi
-    if [[ "$enabled" == "enabled" ]]; then
-      ui_action 9 "禁用开机启动" "danger"
-    else
-      ui_action 8 "启用开机启动" "success"
-    fi
+    state="${properties[ActiveState]:-未知}"
+    enabled="${properties[UnitFileState]:-未知}"
+    state_style=warning
+    case "$state" in active) state_style=success ;; failed) state_style=danger ;; esac
+
+    ui_page "服务与日志 › $service"
+    ui_context "$(terminal_safe_text "${properties[Description]:-$service}")"
+    ui_panel_begin "运行状态"
+    ui_color_for_state "$state_style" state_color
+    ui_panel_kv "状态" "● $state / ${properties[SubState]:-—}" "$state_color"
+    ui_panel_kv "开机策略" "$enabled"
+    ui_panel_kv "PID / 重启次数" "${properties[MainPID]:-—} / ${properties[NRestarts]:-—}"
+    ui_panel_end
+    ui_section "运行控制" primary
+    toggle=""; boot_toggle=""
+    case "$state" in
+      active|activating|reloading) toggle=stop; ui_action 1 "停止服务" warning ;;
+      inactive|failed) toggle=start; ui_action 1 "启动服务" success ;;
+      *) ui_hint "暂时无法确认可用的启停操作。" ;;
+    esac
+    [[ "$state" != active ]] || ui_action 2 "重启服务" warning
+    case "$enabled" in
+      enabled) boot_toggle=disable; ui_action 3 "禁用开机启动" warning ;;
+      disabled) boot_toggle=enable; ui_action 3 "启用开机启动" success ;;
+      *) ui_hint "当前单元的开机策略由 systemd 管理。" ;;
+    esac
+    ui_section "状态与诊断" primary
+    ui_action 4 "状态与资源详情" action
+    ui_action 5 "最近日志" action
+    ui_action 6 "依赖与启动链" action
+    ui_action 7 "失败诊断" action
+    ui_action R "刷新状态" accent
     ui_menu_footer "返回"
     ui_read_choice action
     case "$action" in
-      1) systemctl status "$service" --no-pager || true; pause ;;
-      2) services_logs "$service"; pause ;;
-      3) services_dependencies_view "$service"; pause ;;
-      4) services_failure_diagnostics "$service"; pause ;;
-      5|6|7|8|9)
-        local verb=""
-        case "$action" in
-          5) verb=start ;;
-          6) verb=stop ;;
-          7) verb=restart ;;
-          8) verb=enable ;;
-          9) verb=disable ;;
-        esac
-        services_apply_action "$service" "$verb" || true
-        pause
-        ;;
       0) return 0 ;;
-      *) warn "未知选项" ;;
+      R|r) continue ;;
+      1)
+        if [[ -n "$toggle" ]]; then services_apply_action "$service" "$toggle" || true
+        else warn "当前状态没有可用的启停操作。"; fi
+        ;;
+      2)
+        if [[ "$state" == active ]]; then services_apply_action "$service" restart || true
+        else warn "请先启动服务。"; fi
+        ;;
+      3)
+        if [[ -n "$boot_toggle" ]]; then services_apply_action "$service" "$boot_toggle" || true
+        else warn "此单元当前不能切换开机策略。"; fi
+        ;;
+      4)
+        ui_page "服务与日志 › 状态与资源" "$service"
+        ui_panel_begin "资源与配置"
+        ui_panel_kv "进入状态时间" "${properties[ActiveEnterTimestamp]:-—}"
+        ui_panel_kv "当前内存" "$(services_format_bytes "${properties[MemoryCurrent]:-}")"
+        ui_panel_kv "累计 CPU" "$(services_format_cpu_time "${properties[CPUUsageNSec]:-}")"
+        ui_panel_kv "任务数量" "${properties[TasksCurrent]:-—}"
+        ui_panel_kv "执行结果" "${properties[Result]:-—} · ${properties[ExecMainStatus]:-—}"
+        ui_panel_kv "Unit 文件" "$(terminal_safe_text "${properties[FragmentPath]:-—}")"
+        ui_panel_kv "Drop-in" "$(terminal_safe_text "$(services_path_summary "${properties[DropInPaths]:-}")")"
+        ui_panel_end
+        systemctl status "$service" --no-pager || true
+        ;;
+      5) services_logs "$service" ;;
+      6) services_dependencies_view "$service" ;;
+      7) services_failure_diagnostics "$service" ;;
+      *) warn "请选择已显示的操作。" ;;
     esac
+    pause
   done
 }

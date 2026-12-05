@@ -64,6 +64,8 @@ if backup_cleanup_keep_candidates 0 >/dev/null || backup_cleanup_keep_candidates
   printf 'FAIL: 接受了无效备份保留数量\n' >&2
   exit 1
 fi
+[[ "$(backup_cleanup_keep_candidates 02)" == "$(backup_cleanup_keep_candidates 2)" ]] || die '清理数量未按十进制处理'
+if backup_cleanup_keep_candidates 18446744073709551618 >/dev/null; then die '接受了会溢出的保留数量'; fi
 total_bytes="$(backup_total_bytes)"
 if [[ ! "$total_bytes" =~ ^[0-9]+$ ]] || (( total_bytes <= 0 )); then
   printf 'FAIL: 无法统计备份总占用\n' >&2
@@ -142,5 +144,12 @@ snapshot_count="$(backup_snapshots | wc -l)"
 backup_restore "$first_snapshot" "$config_path" >/dev/null
 [[ "$(cat "$config_path")" == second ]] || die '手动快照没有正确恢复'
 [[ "$(backup_snapshots | wc -l)" == "$snapshot_count" ]] || die '恢复创建了自动快照'
+protected_dir="$TEST_ROOT/preserve"
+mkdir "$protected_dir"
+printf '%s\n' "$protected_dir" >>"$BACKUP_ROOT/$first_snapshot/manifest.txt"
+mkdir -p "$BACKUP_ROOT/$first_snapshot${protected_dir%/*}"
+printf 'regular file\n' >"$BACKUP_ROOT/$first_snapshot$protected_dir"
+if backup_restore "$first_snapshot" "$protected_dir" >/dev/null 2>&1; then die '恢复把普通文件写进了目标目录'; fi
+[[ -d "$protected_dir" && -z "$(find "$protected_dir" -mindepth 1 -print -quit)" ]] || die '失败恢复修改了目标目录'
 
 printf 'PASS: backup\n'

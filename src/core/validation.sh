@@ -1,5 +1,11 @@
 #!/usr/bin/env bash
 
+valid_uint_range() {
+  local value="${1:-}" minimum="$2" maximum="$3"
+  # Limit input before arithmetic so octal parsing and integer wrap cannot change the choice.
+  [[ "$value" =~ ^[0-9]{1,9}$ ]] && (( 10#$value >= minimum && 10#$value <= maximum ))
+}
+
 valid_port() {
   local port="${1:-}"
   [[ "$port" =~ ^[0-9]{1,5}$ ]] && (( 10#$port >= 1 && 10#$port <= 65535 ))
@@ -86,13 +92,12 @@ valid_package_name() {
 }
 
 valid_pid() {
-  local pid="${1:-}"
-  [[ "$pid" =~ ^[0-9]+$ ]] && (( 10#$pid >= 2 && 10#$pid <= 4194304 ))
+  valid_uint_range "${1:-}" 2 4194304
 }
 
 valid_nice_value() {
   local value="${1:-}" magnitude numeric
-  [[ "$value" =~ ^-?[0-9]+$ ]] || return 1
+  [[ "$value" =~ ^-?[0-9]{1,9}$ ]] || return 1
   if [[ "$value" == -* ]]; then
     magnitude="${value#-}"
     numeric=$((-10#$magnitude))

@@ -17,7 +17,7 @@ backup_valid_snapshot() {
 backup_snapshot_dir_safe() {
   local snapshot="${1:-}"
   backup_valid_snapshot "$snapshot" || return 1
-  [[ -d "$BACKUP_ROOT/$snapshot" && ! -L "$BACKUP_ROOT/$snapshot" ]]
+  [[ ! -L "$BACKUP_ROOT" && -d "$BACKUP_ROOT/$snapshot" && ! -L "$BACKUP_ROOT/$snapshot" ]]
 }
 
 backup_snapshot_label() {
@@ -35,7 +35,7 @@ backup_snapshot_protected() {
   [[ -f "$marker" && ! -L "$marker" ]]
 }
 
-backup_set_label() {
+backup_set_label() (
   local snapshot="$1" label="${2:-}" snapshot_dir label_file temporary
   backup_snapshot_dir_safe "$snapshot" || { warn "备份不存在或不是安全目录：$snapshot"; return 1; }
   valid_backup_label "$label" || { warn "备注最多 60 个字符，且不能包含换行或控制字符。"; return 1; }
@@ -54,11 +54,11 @@ backup_set_label() {
     warn "备注文件不是安全的普通文件：$label_file"
     return 1
   fi
-  temporary="$snapshot_dir/.label.$$"
+  temporary="$(mktemp "$snapshot_dir/.label.XXXXXX")" || return 1
+  trap 'rm -f -- "$temporary"' EXIT
   printf '%s\n' "$label" >"$temporary" || return 1
-  chmod 0600 "$temporary" 2>/dev/null || true
-  mv -f -- "$temporary" "$label_file"
-}
+  mv -fT -- "$temporary" "$label_file"
+)
 
 backup_set_protection() {
   local snapshot="$1" enabled="$2" marker
@@ -150,7 +150,8 @@ backup_active_snapshot() {
 
 backup_cleanup_keep_candidates() {
   local keep="$1" snapshot active index=0
-  [[ "$keep" =~ ^[0-9]+$ ]] && (( keep >= 1 && keep <= 10000 )) || return 1
+  valid_uint_range "$keep" 1 10000 || return 1
+  keep=$((10#$keep))
   active="$(backup_active_snapshot)"
   while IFS= read -r snapshot; do
     index=$((index + 1))
@@ -163,7 +164,8 @@ backup_cleanup_keep_candidates() {
 
 backup_cleanup_age_candidates() {
   local days="$1" snapshot active cutoff stamp epoch
-  [[ "$days" =~ ^[0-9]+$ ]] && (( days >= 1 && days <= 3650 )) || return 1
+  valid_uint_range "$days" 1 3650 || return 1
+  days=$((10#$days))
   active="$(backup_active_snapshot)"
   cutoff="$(date -d "$days days ago" +%s 2>/dev/null)" || return 1
   while IFS= read -r snapshot; do
@@ -177,33 +179,41 @@ backup_cleanup_age_candidates() {
 }
 
 backup_manifest() {
-  local snapshot="$1"
-  backup_valid_snapshot "$snapshot" || return 1
-  [[ -r "$BACKUP_ROOT/$snapshot/manifest.txt" ]] || return 1
-  cat "$BACKUP_ROOT/$snapshot/manifest.txt"
+  local snapshot="$1" manifest="$BACKUP_ROOT/$1/manifest.txt"
+  backup_snapshot_dir_safe "$snapshot" || return 1
+  [[ -f "$manifest" && ! -L "$manifest" ]] || return 1
+  cat -- "$manifest"
+}
+
+backup_snapshot_file() {
+  local snapshot="$1" target="$2" source parent
+  backup_snapshot_dir_safe "$snapshot" && safe_managed_path "$target" || return 1
+  source="$BACKUP_ROOT/$snapshot$target"
+  parent="${source%/*}"
+  [[ "$(readlink -m -- "$parent")" == "$parent" ]] || return 1
+  [[ -f "$source" || -L "$source" ]] || return 1
+  printf '%s' "$source"
 }
 
 backup_verify() {
-  local snapshot="$1" manifest target source checked=0 failed=0
+  local snapshot="$1" manifest target checked=0 failed=0
   backup_valid_snapshot "$snapshot" || { warn "备份编号格式无效：$snapshot"; return 1; }
-  manifest="$BACKUP_ROOT/$snapshot/manifest.txt"
-  [[ -r "$manifest" ]] || { warn "备份清单不存在：$snapshot"; return 1; }
+  manifest="$(backup_manifest "$snapshot")" || { warn "备份清单不可读：$snapshot"; return 1; }
   while IFS= read -r target || [[ -n "$target" ]]; do
     [[ -n "$target" ]] || continue
     checked=$((checked + 1))
-    if [[ "$target" != /* || "$target" == *'/../'* || "$target" == */.. ]]; then
-      printf '  %b×%b 非法清单路径：%s\n' "$RED" "$NC" "$target"
+    if ! safe_managed_path "$target"; then
+      printf '  %b×%b 非法清单路径：%s\n' "$RED" "$NC" "$(terminal_safe_text "$target")"
       failed=$((failed + 1))
       continue
     fi
-    source="$BACKUP_ROOT/$snapshot$target"
-    if [[ -e "$source" || -L "$source" ]]; then
+    if backup_snapshot_file "$snapshot" "$target" >/dev/null; then
       printf '  %b✓%b %s\n' "$GREEN" "$NC" "$target"
     else
-      printf '  %b×%b 缺少备份内容：%s\n' "$RED" "$NC" "$target"
+      printf '  %b×%b 备份内容缺失或路径不安全：%s\n' "$RED" "$NC" "$target"
       failed=$((failed + 1))
     fi
-  done <"$manifest"
+  done <<<"$manifest"
   (( checked > 0 )) || { warn "备份清单为空：$snapshot"; return 1; }
   (( failed == 0 ))
 }
@@ -216,6 +226,7 @@ backup_delete() {
   snapshot_dir="$BACKUP_ROOT/$snapshot"
   [[ -d "$snapshot_dir" && ! -L "$snapshot_dir" ]] || die "备份不存在或不是安全目录：$snapshot"
   backup_snapshot_protected "$snapshot" && die "快照已受保护，请先取消保护：$snapshot"
+  [[ "$snapshot" != "${BACKUP_SESSION##*/}" ]] || die "正在写入的快照不能删除：$snapshot"
   if [[ "$DRY_RUN" -eq 1 ]]; then
     info "将删除配置快照：$snapshot_dir"
     return 0
@@ -224,18 +235,25 @@ backup_delete() {
   [[ ! -e "$snapshot_dir" && ! -L "$snapshot_dir" ]] || { warn "备份删除后仍然存在：$snapshot"; return 1; }
 }
 
-backup_restore() {
-  local snapshot target source
-  snapshot="$1"
-  target="$2"
-  source="$BACKUP_ROOT/$snapshot$target"
-  backup_manifest "$snapshot" | grep -Fxq "$target" || die "目标不在备份清单中：$target"
-  [[ -e "$source" || -L "$source" ]] || die "备份文件不存在：$source"
+backup_restore() (
+  local snapshot="$1" target="$2" source parent manifest temporary
+  source="$(backup_snapshot_file "$snapshot" "$target")" || { warn "备份源无效或路径不安全。"; return 1; }
+  manifest="$(backup_manifest "$snapshot")" || return 1
+  grep -Fxq -- "$target" <<<"$manifest" || { warn "目标不在备份清单中：$target"; return 1; }
+  parent="${target%/*}"
+  if [[ "$(readlink -m -- "$parent")" != "$parent" || ( -e "$target" && ! -f "$target" && ! -L "$target" ) ]]; then
+    warn "目标路径不是可安全替换的文件：$target"
+    return 1
+  fi
   if declare -F changes_prepare_file >/dev/null; then changes_prepare_file "$target" || return 1; fi
   if [[ "$DRY_RUN" -eq 1 ]]; then info "将恢复 $source 到 $target"; return 0; fi
-  mkdir -p "$(dirname "$target")" || { warn "无法创建恢复目标目录：$(dirname "$target")"; return 1; }
-  cp -a "$source" "$target" || { warn "无法恢复文件：$target"; return 1; }
-  [[ -e "$target" || -L "$target" ]] || { warn "恢复后未找到目标：$target"; return 1; }
+  mkdir -p -- "$parent" || return 1
+  temporary="$(mktemp -d "$parent/.keine-restore.XXXXXX")" || return 1
+  trap 'rm -f -- "$temporary/file"; rmdir -- "$temporary"' EXIT
+  if ! cp -a -- "$source" "$temporary/file" || ! mv -fT -- "$temporary/file" "$target"; then
+    warn "无法恢复文件：$target"
+    return 1
+  fi
   audit "action=restore snapshot=$snapshot target=$target"
   info "已恢复：$target"
-}
+)

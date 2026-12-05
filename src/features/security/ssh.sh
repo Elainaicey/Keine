@@ -215,7 +215,7 @@ security_ssh_manage() {
     service=""
     if service_exists ssh.service; then service="ssh.service"; elif service_exists sshd.service; then service="sshd.service"; fi
     if [[ -n "$service" ]]; then state="$(service_state "$service")"; else state="未找到服务"; fi
-    ui_page "SSH 安全中心"
+    ui_page "安全中心 › SSH 登录与公钥"
     ui_panel_begin "运行状态"
     ui_panel_kv "服务" "${service:-—}"
     ui_panel_kv "状态" "$state" "$([[ "$state" == "active" ]] && printf '%s' "$GREEN" || printf '%s' "$YELLOW")"
@@ -223,34 +223,40 @@ security_ssh_manage() {
     ui_panel_kv "管理账户" "$(security_ssh_user)"
     ui_panel_kv "连接策略" "$([[ -f "$SECURITY_SSH_POLICY" ]] && printf '已创建' || printf '未创建')"
     ui_panel_end
-    ui_section "查看与管理" "primary"
-    ui_action 1 "有效配置" "action"
-    ui_action 2 "当前会话" "action"
-    ui_action 3 "公钥管理" "action" "$(security_ssh_user)"
-    ui_action 4 "主机密钥" "action"
-    ui_action 5 "登录活动与来源处置" "action"
-    ui_section "配置" "accent"
-    ui_action 6 "SSH 安全向导" "warning"
-    if [[ -n "$service" ]]; then ui_action 7 "服务与日志" "action" "$service"; else ui_action 7 "服务与日志" "disabled" "未找到 SSH 服务"; fi
-    ui_action 8 "连接与转发策略" "action"
-    ui_action 9 "恢复认证与端口" "warning"
-    ui_action 10 "登录方式（服务器级）" "warning"
-    ui_section "诊断与资产" "primary"
-    ui_action 11 "登录诊断" "action"
-    ui_action 12 "公钥资产（只读）" "action"
-    ui_action 13 "切换管理账户" "action"
-    ui_action 14 "SSH 出站连接" "action"
+    ui_section "登录与权限" primary
+    ui_action 1 "登录方式（服务器级）" warning
+    ui_action 2 "端口与认证向导" warning
+    ui_action 3 "公钥管理" action
+    ui_action 4 "连接与转发策略" action
+    ui_action U "切换管理账户" action
+    ui_section "运行与诊断" primary
+    if [[ -n "$service" ]]; then ui_action 5 "SSH 服务与日志" action; fi
+    ui_action 6 "有效配置" action
+    ui_action 7 "登录诊断" action
+    ui_action 8 "当前会话" action
+    ui_action 9 "登录活动与来源处置" action
+    ui_section "身份与恢复" primary
+    ui_action 10 "主机密钥指纹" action
+    ui_action 11 "公钥文件与权限" action
+    ui_action 12 "恢复认证与端口" warning
     ui_menu_footer "返回"
     ui_read_choice action
     case "$action" in
-      1) security_ssh_effective_view || true ;;
-      2) security_ssh_sessions ;;
+      1) security_ssh_auth_profile || true ;;
+      2) security_configure_ssh || true ;;
       3) security_ssh_keys_menu; continue ;;
-      4) security_ssh_host_keys ;;
-      5) security_auth_center; continue ;;
-      6) security_configure_ssh || true ;;
-      8) security_ssh_policy_menu; continue ;;
-      9)
+      4) security_ssh_policy_menu; continue ;;
+      5)
+        if [[ -n "$service" ]]; then services_select "$service" || pause; continue; fi
+        warn "未找到 SSH 服务。"
+        ;;
+      6) security_ssh_effective_view || true ;;
+      7) security_ssh_login_diagnose || true ;;
+      8) security_ssh_sessions ;;
+      9) security_auth_center; continue ;;
+      10) security_ssh_host_keys ;;
+      11) security_ssh_authorized_keys ;;
+      12)
         if confirm "恢复安全向导修改前的认证与 SSH 端口？请保留当前会话。"; then
           require_root
           if config_file_restore "$SECURITY_SSH_AUTH" security_ssh_reload_only; then
@@ -258,14 +264,9 @@ security_ssh_manage() {
           fi
         fi
         ;;
-      10) security_ssh_auth_profile || true ;;
-      11) security_ssh_login_diagnose || true ;;
-      12) security_ssh_authorized_keys ;;
-      13) security_ssh_account_select || true; continue ;;
-      14) ssh_client_menu; continue ;;
-      7) if [[ -n "$service" ]]; then services_select "$service"; else warn "未找到 SSH 服务。"; fi ;;
+      U|u) security_ssh_account_select || pause; continue ;;
       0) return 0 ;;
-      *) warn "未知选项：$action"; continue ;;
+      *) warn "请选择已显示的操作。" ;;
     esac
     pause
   done

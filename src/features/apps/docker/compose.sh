@@ -88,24 +88,28 @@ docker_compose_manage() {
     for ((index = 1; index < ${#context[@]}; index++)); do
       printf '  %b•%b %s\n' "$CYAN" "$NC" "${context[$index]}"
     done
+    ui_section "运行控制" primary
+    ui_action 1 "创建或更新并启动" "success"
+    ui_action 2 "停止并保留容器" "danger"
+    ui_action 3 "重启项目服务" "warning"
+    ui_action 4 "拉取镜像" "action"
     ui_section "查看" "primary"
-    ui_action_pair 1 "查看服务状态" "action" 2 "查看项目日志" "action"
-    ui_action 3 "查看服务与镜像" "action"
-    ui_section "项目生命周期" "accent"
-    ui_action_pair 4 "拉取镜像" "action" 5 "创建或更新并启动" "success"
-    ui_action_pair 6 "停止并保留容器" "danger" 7 "重启项目服务" "warning"
+    ui_action 5 "查看服务状态" "action"
+    ui_action 6 "查看项目日志" "action"
+    ui_action 7 "查看服务与镜像" "action"
+    ui_section "资源维护" primary
     ui_action 8 "移除项目运行资源" "danger" "保留存储卷和镜像"
     ui_action R "刷新项目状态" "accent"
     ui_menu_footer "返回"
     ui_read_choice action
     case "$action" in
-      1)
+      5)
         ui_page "Compose / $project / 状态" "当前服务、容器与端口"
         runtime_with_timeout 5 docker "${compose[@]}" ps || warn "服务状态查询失败或超时。"
         pause
         ;;
-      2) runtime_with_timeout 5 docker "${compose[@]}" logs --tail 200 2>&1 || warn "日志读取失败或超时。"; pause ;;
-      3)
+      6) runtime_with_timeout 5 docker "${compose[@]}" logs --tail 200 2>&1 || warn "日志读取失败或超时。"; pause ;;
+      7)
         ui_page "Compose / $project / 配置" "声明的服务与镜像"
         ui_section "服务" "primary"
         runtime_with_timeout 5 docker "${compose[@]}" config --services || warn "服务配置读取失败或超时。"
@@ -121,7 +125,7 @@ docker_compose_manage() {
         ui_success "Compose 镜像拉取完成"
         pause
         ;;
-      5)
+      1)
         confirm "创建或更新并启动 $project？" || continue
         require_root
         refresh=1
@@ -130,7 +134,7 @@ docker_compose_manage() {
         ui_success "Compose 项目已经应用"
         pause
         ;;
-      6)
+      2)
         confirm "停止 $project 的全部服务并保留容器？" || continue
         require_root
         refresh=1
@@ -139,7 +143,7 @@ docker_compose_manage() {
         ui_success "Compose 项目已停止"
         pause
         ;;
-      7)
+      3)
         confirm "重启 $project 的全部服务？" || continue
         require_root
         refresh=1

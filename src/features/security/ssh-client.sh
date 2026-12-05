@@ -241,32 +241,34 @@ ssh_client_menu() {
   require_root
   ssh_client_root >/dev/null || { warn "root 主目录无效或路径含不支持的字符。"; return 1; }
   while true; do
-    ui_page "SSH / 出站连接"
+    ui_page "网络管理 › SSH 出站连接"
     ui_note "本机发起账户：root。远端账户可为普通用户；不改变本机入站认证。"
     ssh_client_list
-    ui_action 1 '连接' action
-    ui_action 2 '新建连接' action
-    ui_action 3 '修改连接' action
-    ui_action 4 '删除连接（保留密钥）' warning
+    ui_section '连接与传输' primary
+    ui_action 1 '连接服务器' action
+    ui_action 2 '服务器间文件传输' action
+    ui_section '连接配置' primary
+    ui_action 3 '新建连接' action
+    ui_action 4 '修改连接' action
+    ui_action 5 '删除连接（保留密钥）' warning
     ui_section '专用密钥' primary
-    ui_action 5 '生成密钥' action
-    ui_action 6 '查看公钥与路径' action
-    ui_action 7 '删除未引用的密钥' danger
-    ui_section '文件传输' primary
-    ui_action 8 '服务器间文件传输' action
+    ui_action 6 '生成密钥' action
+    ui_action 7 '查看公钥与路径' action
+    ui_action D '删除未引用的密钥' danger
     ui_menu_footer '返回'; ui_read_choice action
     case "$action" in
       0) return 0 ;;
-      2) ssh_client_edit || true ;;
-      1|3|4)
+      2) transfer_menu || pause; continue ;;
+      3) ssh_client_edit || true ;;
+      1|4|5)
         id="$(read_input '连接名称（0 返回）')"; [[ "$id" != 0 ]] || continue
         case "$action" in
           1) ssh_client_connect "$id" || true ;;
-          3) ssh_client_edit "$id" || true ;;
-          4) if confirm '删除连接配置？密钥与主机指纹保留。'; then ssh_client_delete "$id" || true; fi ;;
+          4) ssh_client_edit "$id" || true ;;
+          5) if confirm '删除连接配置并保留密钥与主机指纹？'; then ssh_client_delete "$id" || true; fi ;;
         esac ;;
-      5) id="$(read_input '新密钥名称（0 返回）')"; [[ "$id" != 0 ]] || continue; ssh_client_key_create "$id" || true ;;
-      6)
+      6) id="$(read_input '新密钥名称（0 返回）')"; [[ "$id" != 0 ]] || continue; ssh_client_key_create "$id" || true ;;
+      7)
         for directory in "$(ssh_client_root)/keys/"*; do
           [[ -d "$directory" && ! -L "$directory" ]] || continue
           id="${directory##*/}"; ssh_client_id_valid "$id" || continue
@@ -274,9 +276,8 @@ ssh_client_menu() {
             ui_kv "$id" "$directory/key"; ssh-keygen -lf "$directory/key.pub"; cat -- "$directory/key.pub"
           else warn "密钥 $id 已变化，保留文件。"; fi
         done ;;
-      8) transfer_menu; continue ;;
-      7) id="$(read_input '密钥名称（0 返回）')"; [[ "$id" != 0 ]] || continue; ssh_client_key_delete "$id" || true ;;
-      *) warn '未知选项'; continue ;;
+      D|d) id="$(read_input '密钥名称（0 返回）')"; [[ "$id" != 0 ]] || continue; ssh_client_key_delete "$id" || true ;;
+      *) warn '请选择菜单中的编号。' ;;
     esac
     pause
   done

@@ -171,26 +171,43 @@ recovery_restore_all() {
 }
 
 recovery_changes_menu() {
-  local rows=() kind entry label path index choice selected
+  local rows=() kind entry label path index choice selected page=0 page_size=8 pages start end refresh=1
   while true; do
-    mapfile -t rows < <(recovery_entries)
-    ui_page "项目变更记录" "原始状态、项目新增资源与外部修改冲突"
-    if ((${#rows[@]} == 0)); then ui_empty "还没有可撤销的变更记录"; pause; return 0; fi
-    for index in "${!rows[@]}"; do
+    if (( refresh == 1 )); then mapfile -t rows < <(recovery_entries); refresh=0; fi
+    pages=$(((${#rows[@]} + page_size - 1) / page_size))
+    (( page < pages )) || page=0
+    start=$((page * page_size))
+    end=$((start + page_size))
+    (( end <= ${#rows[@]} )) || end="${#rows[@]}"
+    ui_page "备份与恢复 › 项目变更"
+    if (( pages == 0 )); then ui_empty "还没有可撤销的变更记录"
+    else ui_context "${#rows[@]} 项 · $((page + 1))/$pages 页"; fi
+    ui_section "变更记录" primary
+    for ((index=start; index<end; index++)); do
       IFS='|' read -r kind entry label path <<<"${rows[$index]}"
-      ui_item "$((index + 1))" "$path" "$label"
+      ui_item "$((index - start + 1))" "$path" "$label"
     done
-    ui_action A "撤销全部可记录变更" "warning"
+    (( page == 0 )) || ui_action P "上一页" action
+    (( page + 1 >= pages )) || ui_action N "下一页" action
+    ui_action R "刷新变更状态" accent
+    if (( pages > 0 )); then
+      ui_section "批量撤销" primary
+      ui_action A "撤销全部项目变更" warning "先检查外部冲突，再确认执行"
+    fi
     ui_menu_footer "返回"
     ui_read_choice choice
     case "$choice" in
       0) return 0 ;;
-      A|a) recovery_restore_all || true; pause ;;
+      N|n) if (( page + 1 < pages )); then page=$((page + 1)); fi ;;
+      P|p) if (( page > 0 )); then page=$((page - 1)); fi ;;
+      R|r) refresh=1 ;;
+      A|a) if (( pages > 0 )); then recovery_restore_all || true; refresh=1; pause; fi ;;
       *)
-        if [[ ! "$choice" =~ ^[1-9][0-9]*$ || ${#choice} -gt 4 ]] || (( choice > ${#rows[@]} )); then
+        if ! valid_uint_range "$choice" 1 "$((end - start))"; then
           warn "编号无效。"; pause; continue
         fi
-        selected="${rows[$((choice - 1))]}"; IFS='|' read -r kind entry label path <<<"$selected"
+        selected="${rows[$((start + 10#$choice - 1))]}"; IFS='|' read -r kind entry label path <<<"$selected"
+        refresh=1
         if [[ "$kind" == frp ]]; then
           ui_note "FRP 配置与服务成组撤销；从实例详情选择移除托管实例。"
           frp_role_menu "$entry"; continue
@@ -203,27 +220,33 @@ recovery_changes_menu() {
         fi
         ui_page "变更详情" "$path"
         ui_kv "类型" "$kind"; ui_kv "状态" "$label"
-        ui_action 1 "撤销此资源" "warning" "冲突资源会停止，不覆盖外部修改"
+        if [[ "$kind" == package ]]; then ui_hint "软件包依赖在批量撤销时统一检查。"
+        else ui_action 1 "撤销此资源" warning "检测到外部修改时停止"; fi
         ui_action 2 "保留资源并解除托管" "danger" "删除这条恢复记录，今后不再撤销它"
         ui_menu_footer "返回"
         ui_read_choice choice
         if [[ "$choice" == 1 && "$kind" != package ]]; then
           confirm "恢复 $path？" || continue; require_root
-          CHANGES_RESTORING=1
-          if [[ "$kind" == file ]]; then
-            if recovery_restore_file "$entry"; then recovery_reconcile_file "$path" || true; fi
-          else changes_restore_setting "$entry" || true; fi
-          CHANGES_RESTORING=0
-          ui_note "DNS 与原生端口规则会重新验证并加载；其他单项配置请进入对应功能中心验证和加载。"
+          if (
+            CHANGES_RESTORING=1
+            if [[ "$kind" == file ]]; then
+              recovery_restore_file "$entry" && recovery_reconcile_file "$path"
+            else changes_restore_setting "$entry"; fi
+          ); then
+            if (( DRY_RUN == 0 )); then ui_success "已撤销。请到对应功能页核对当前状态。"; fi
+          else
+            warn "撤销未完成，请核对上方提示。"
+          fi
           pause
         elif [[ "$choice" == 1 ]]; then
           ui_note "软件包按依赖事务整体撤销，请使用撤销全部。"; pause
         elif [[ "$choice" == 2 ]]; then
           confirm "保留 $path 并永久删除这条撤销记录？" || continue; require_root
-          [[ "$(readlink -m -- "$entry")" == "$entry" && ! -L "$entry" ]] || { warn "记录路径不安全。"; continue; }
+          [[ "$(readlink -m -- "$entry")" == "$entry" && ! -L "$entry" ]] || { warn "记录路径不安全。"; pause; continue; }
           case "$entry" in "$(changes_root)"/files/*|"$(changes_root)"/settings/*|"$(changes_root)"/packages/*)
-            run rm -rf -- "$entry" || true ;;
+            if run rm -rf -- "$entry" && (( DRY_RUN == 0 )); then ui_success "已保留资源并移除撤销记录。"; fi ;;
           esac
+          pause
         fi
         ;;
     esac
@@ -234,9 +257,10 @@ recovery_menu() {
   local choice
   while true; do
     ui_page "备份与恢复"
-    ui_action 1 "手动备份管理" "action"
+    ui_section "数据备份" primary
+    ui_action 1 "配置快照" "action"
     ui_action 2 "Docker 卷备份" "action"
-    ui_section "撤销项目修改" "warning"
+    ui_section "项目变更" primary
     ui_action 3 "项目变更与撤销" "warning"
     ui_menu_footer "返回"
     ui_read_choice choice
@@ -245,7 +269,7 @@ recovery_menu() {
       2) docker_volume_backups_menu ;;
       3) recovery_changes_menu ;;
       0) return 0 ;;
-      *) warn "未知选项" ;;
+      *) warn "请选择菜单中的编号。"; pause ;;
     esac
   done
 }

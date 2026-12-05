@@ -86,7 +86,7 @@ user_record worker >/dev/null
   menu_reads=0
   ui_read_choice() {
     menu_reads=$((menu_reads + 1))
-    if (( menu_reads == 1 )); then printf -v "$1" 3; else printf -v "$1" 0; fi
+    if (( menu_reads == 1 )); then printf -v "$1" 1; else printf -v "$1" 0; fi
   }
   pause() { :; }
   users_menu

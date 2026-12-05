@@ -140,7 +140,7 @@ if (
 menu_calls=0
 ui_read_choice() {
   menu_calls=$((menu_calls+1))
-  if (( menu_calls == 1 )); then printf -v "$1" 3; else printf -v "$1" 0; fi
+  if (( menu_calls == 1 )); then printf -v "$1" 1; else printf -v "$1" 0; fi
 }
 ACTUAL_VERSION=0.6.2
 (

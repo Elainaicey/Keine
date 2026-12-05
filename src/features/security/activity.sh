@@ -90,24 +90,25 @@ security_auth_center() {
   local choice hours=24
   while true; do
     security_auth_activity "$hours"
-    ui_section "明确操作" "accent"
-    ui_action 1 "处置一个失败来源" "warning" "只允许选择当前清单中的明确 IP"
-    ui_action 2 "切换时段：1 / 24 / 168 小时" "action"
+    ui_section "查询与诊断" primary
+    ui_action 1 "切换统计时段" action "1 / 24 / 168 小时"
+    ui_action 2 "原始登录事件（24 小时）" action
     ui_action 3 "登录诊断" "action"
     ui_action 4 "公钥管理" "action" "$(security_ssh_user)"
-    ui_action 5 "原始登录事件（24 小时）" "action"
-    ui_action R "刷新" "action"
+    ui_action R "刷新登录活动" accent
+    ui_section "来源处置" primary
+    ui_action 5 "处置一个失败来源" warning "仅限当前记录中的 IP"
     ui_menu_footer "返回"
     ui_read_choice choice
     case "$choice" in
-      1) security_auth_source_response "$hours" || true; pause ;;
-      2) case "$hours" in 24) hours=168 ;; 168) hours=1 ;; *) hours=24 ;; esac ;;
+      5) security_auth_source_response "$hours" || true; pause ;;
+      1) case "$hours" in 24) hours=168 ;; 168) hours=1 ;; *) hours=24 ;; esac ;;
       3) security_ssh_login_diagnose || true; pause ;;
       4) security_ssh_keys_menu ;;
-      5) security_auth_log; pause ;;
+      2) security_auth_log; pause ;;
       R|r) continue ;;
       0) return 0 ;;
-      *) warn "未知选项：$choice" ;;
+      *) warn "请选择已显示的操作。"; pause ;;
     esac
   done
 }

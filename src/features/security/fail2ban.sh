@@ -156,10 +156,10 @@ security_fail2ban_reload() {
 }
 
 security_fail2ban() {
-  local action state enabled version jails jail_count banned style client_ready
+  local action state enabled version jails jail_count banned style client_ready toggle boot_toggle
   while true; do
     if ! command_exists fail2ban-client; then
-      ui_page "Fail2ban 管理" "安装登录防护并管理服务生命周期"
+      ui_page "安全中心 › Fail2ban"
       ui_panel_begin "组件状态"
       ui_panel_kv "安装状态" "未安装" "$YELLOW"
       ui_panel_end
@@ -170,14 +170,14 @@ security_fail2ban() {
       case "$action" in
         1) catalog_install fail2ban || true; pause ;;
         0) return 0 ;;
-        *) warn "未知选项" ;;
+        *) warn "请选择已显示的操作。"; pause ;;
       esac
       continue
     fi
 
     state="$(service_state fail2ban.service)"
     enabled="$(systemctl is-enabled fail2ban.service 2>/dev/null || true)"
-    enabled="${enabled:-disabled}"
+    enabled="${enabled:-未知}"
     version="$(fail2ban-client --version 2>/dev/null | head -n 1 || true)"
     jails=""
     jail_count=0
@@ -198,7 +198,7 @@ security_fail2ban() {
       style="$YELLOW"
     fi
 
-    ui_page "Fail2ban 管理"
+    ui_page "安全中心 › Fail2ban"
     ui_panel_begin "运行状态"
     ui_panel_kv "状态" "● $state" "$style"
     ui_panel_kv "开机启动" "$enabled"
@@ -209,30 +209,48 @@ security_fail2ban() {
     if [[ "$state" == "active" && "$client_ready" -eq 0 ]]; then
       ui_note "服务正在运行，但当前用户无法读取 Fail2ban Socket；请使用 sudo keine。"
     fi
-    ui_section "观察与处置" "primary"
-    ui_action 1 "查看全部 Jail" "action"
-    ui_action 2 "管理一个 Jail" "action"
-    ui_action 3 "查看服务日志" "action"
-    ui_action 4 "重新加载配置" "warning"
-    ui_action C "配置 SSH Jail 策略" "action"
-    ui_action R "撤销项目 Jail 策略" "warning"
-    ui_section "服务生命周期" "accent"
+    ui_section "运行控制" primary
     if [[ "$state" == "active" ]]; then
-      ui_action 6 "停止服务" "danger"
-      ui_action 7 "重启服务" "warning"
+      toggle=stop
+      ui_action 1 "停止服务" warning
+      ui_action 2 "重启服务" warning
     else
-      ui_action 5 "启动服务" "success"
-      ui_action 7 "重启服务" "warning"
+      toggle=start
+      ui_action 1 "启动服务" success
     fi
-    if [[ "$enabled" == "enabled" ]]; then
-      ui_action 9 "禁用开机启动" "danger"
-    else
-      ui_action 8 "启用开机启动" "success"
+    boot_toggle=""
+    case "$enabled" in
+      enabled) boot_toggle=disable; ui_action 3 "禁用开机启动" warning ;;
+      disabled) boot_toggle=enable; ui_action 3 "启用开机启动" success ;;
+    esac
+    ui_section "SSH 防护策略" primary
+    ui_action 4 "配置 SSH Jail" action
+    if (( client_ready == 1 )); then ui_action 5 "重新加载配置" warning; fi
+    ui_action X "撤销项目 Jail 策略" warning
+    ui_section "封禁与日志" primary
+    if (( client_ready == 1 )); then
+      ui_action 6 "查看全部 Jail" action
+      ui_action 7 "管理一个 Jail" action
     fi
+    ui_action 8 "查看服务日志" action
+    ui_action R "刷新运行状态" accent
     ui_menu_footer "返回"
     ui_read_choice action
     case "$action" in
-      1)
+      1) services_apply_action fail2ban.service "$toggle" || true ;;
+      2)
+        if [[ "$state" == active ]]; then services_apply_action fail2ban.service restart || true
+        else warn "请先启动 Fail2ban。"; fi
+        ;;
+      3)
+        if [[ -n "$boot_toggle" ]]; then services_apply_action fail2ban.service "$boot_toggle" || true
+        else warn "当前没有可切换的开机策略。"; fi
+        ;;
+      4) security_fail2ban_policy_configure || true ;;
+      5)
+        if (( client_ready == 1 )); then security_fail2ban_reload || true; else warn "Fail2ban Socket 当前不可用。"; fi
+        ;;
+      6)
         ui_page "Fail2ban Jail" "全部已启用 Jail 的封禁统计"
         if [[ "$client_ready" -eq 1 && -n "$jails" ]]; then
           local jail
@@ -243,26 +261,16 @@ security_fail2ban() {
         else
           ui_empty "服务未运行或没有启用的 Jail"
         fi
-        pause
         ;;
-      2)
+      7)
         if [[ "$client_ready" -eq 1 ]]; then security_fail2ban_jail_manage || true; else warn "Fail2ban 未运行或当前用户无权读取。"; fi
-        pause
         ;;
-      3) services_logs fail2ban.service; pause ;;
-      4)
-        if [[ "$state" == "active" ]]; then security_fail2ban_reload || true; else warn "请先启动 Fail2ban。"; fi
-        pause
-        ;;
-      5) services_apply_action fail2ban.service start || true; pause ;;
-      6) services_apply_action fail2ban.service stop || true; pause ;;
-      7) services_apply_action fail2ban.service restart || true; pause ;;
-      8) services_apply_action fail2ban.service enable || true; pause ;;
-      9) services_apply_action fail2ban.service disable || true; pause ;;
-      C|c) security_fail2ban_policy_configure || true; pause ;;
-      R|r) security_fail2ban_policy_restore || true; pause ;;
+      8) services_logs fail2ban.service ;;
+      X|x) security_fail2ban_policy_restore || true ;;
+      R|r) continue ;;
       0) return 0 ;;
-      *) warn "未知选项" ;;
+      *) warn "请选择已显示的操作。" ;;
     esac
+    pause
   done
 }

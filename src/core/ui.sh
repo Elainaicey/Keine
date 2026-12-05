@@ -6,18 +6,18 @@ UI_TEXT_WIDTH=0
 declare -A UI_WIDTH_CACHE=()
 
 ui_detect_width() {
-  local columns="80"
-  if command_exists tput; then
-    columns="$(tput cols 2>/dev/null || printf '80')"
+  local columns="${COLUMNS:-}"
+  if [[ ! "$columns" =~ ^[1-9][0-9]{0,4}$ && -t 1 && "${TERM:-dumb}" != dumb ]] && command_exists tput; then
+    columns="$(tput cols 2>/dev/null)" || columns=""
   fi
-  [[ "$columns" =~ ^[0-9]+$ ]] || columns=80
-  (( columns < 64 )) && columns=64
+  [[ "$columns" =~ ^[1-9][0-9]{0,4}$ ]] || columns=80
+  (( columns < 32 )) && columns=32
   (( columns > 100 )) && columns=100
   UI_WIDTH="$columns"
 }
 
 ui_clear() {
-  if [[ -t 1 ]] && command_exists clear; then clear; fi
+  if [[ -t 1 && "${TERM:-dumb}" != dumb ]] && command_exists clear; then clear 2>/dev/null || true; fi
 }
 
 ui_repeat() {
@@ -58,26 +58,24 @@ ui_pad() {
 }
 
 ui_color_for_state() {
+  local ui_palette_color
   case "${1:-neutral}" in
-    good|success) printf '%s' "$GREEN" ;;
-    warn|warning) printf '%s' "$YELLOW" ;;
-    bad|danger) printf '%s' "$RED" ;;
-    primary) printf '%s' "$CYAN" ;;
-    accent) printf '%s' "$MAGENTA" ;;
-    action) printf '%s' "$BLUE" ;;
-    muted|disabled) printf '%s' "$MUTED" ;;
-    *) printf '%s' "$WHITE" ;;
+    good|success) ui_palette_color="$GREEN" ;;
+    warn|warning) ui_palette_color="$YELLOW" ;;
+    bad|danger) ui_palette_color="$RED" ;;
+    primary) ui_palette_color="$CYAN" ;;
+    accent) ui_palette_color="$MAGENTA" ;;
+    action) ui_palette_color="$BLUE" ;;
+    muted|disabled) ui_palette_color="$MUTED" ;;
+    *) ui_palette_color="$WHITE" ;;
   esac
+  if [[ $# -gt 1 ]]; then printf -v "$2" '%s' "$ui_palette_color"
+  else printf '%s' "$ui_palette_color"; fi
 }
 
 ui_rule() {
-  local first=10 second
-  (( UI_WIDTH < first )) && first="$UI_WIDTH"
-  second=$((UI_WIDTH - first))
-  printf '%b' "$MAGENTA"
-  ui_repeat '━' "$first"
-  printf '%b' "$CYAN"
-  ui_repeat '━' "$second"
+  printf '%b' "$MUTED"
+  ui_repeat '─' "$UI_WIDTH"
   printf '%b\n' "$NC"
 }
 
@@ -85,8 +83,10 @@ ui_page() {
   local title="$1" subtitle="${2:-}"
   ui_clear
   ui_detect_width
-  printf '\n%b◆%b %bKEINE%b %b›%b %b%s%b\n' \
-    "$MAGENTA$BOLD" "$NC" "$MUTED$BOLD" "$NC" "$MAGENTA" "$NC" "$CYAN$BOLD" "$title" "$NC"
+  printf '\n%bKEINE%b %b›%b %b%s%b' \
+    "$CYAN$BOLD" "$NC" "$MUTED" "$NC" "$WHITE$BOLD" "$title" "$NC"
+  ui_preview_label
+  printf '\n'
   if [[ -n "$subtitle" ]]; then
     printf '  %b%s%b\n' "$MUTED" "$subtitle" "$NC"
   fi
@@ -101,29 +101,34 @@ ui_badge() {
 ui_banner() {
   ui_clear
   ui_detect_width
-  printf '\n%b◆%b %bKEINE%b  %bv%s%b\n' \
-    "$MAGENTA$BOLD" "$NC" "$CYAN$BOLD" "$NC" "$MUTED" "$KEINE_VERSION" "$NC"
+  printf '\n%bKEINE%b  %bv%s%b' "$CYAN$BOLD" "$NC" "$MUTED" "$KEINE_VERSION" "$NC"
+  ui_preview_label
+  printf '\n'
   ui_rule
+}
+
+ui_preview_label() {
+  if (( DRY_RUN == 1 )); then printf '  %b· 预览%b' "$YELLOW" "$NC"; fi
 }
 
 ui_context() { printf '  %b›%b %b%s%b\n' "$MAGENTA" "$NC" "$MUTED" "$1" "$NC"; }
 
 ui_menu_key() {
-  local key="$1" color="${2:-$CYAN}" width
-  ui_measure_width "[$key]"; width="$UI_TEXT_WIDTH"
+  local key="$1" color="${2:-$CYAN}"
+  # Menu shortcuts are ASCII letters or digits.
   printf '%b[%s]%b' "$color$BOLD" "$key" "$NC"
-  (( width >= 4 )) || ui_repeat ' ' "$((4 - width))"
+  ui_repeat ' ' "$((2 - ${#key}))"
 }
 
 ui_item() {
-  local style=primary
+  local style=action
   [[ "$1" != 0 ]] || style=muted
   ui_action "$1" "$2" "$style" "${3:-}"
 }
 
 ui_action() {
   local number="$1" title="$2" style="${3:-action}" hint="${4:-}" color number_color hint_width=0 title_width
-  color="$(ui_color_for_state "$style")"
+  ui_color_for_state "$style" color
   number_color="$color"
   [[ "$style" != action ]] || number_color="$CYAN"
   printf '  '
@@ -142,59 +147,21 @@ ui_action() {
   printf '\n'
 }
 
-ui_action_pair() {
-  local number1="$1" title1="$2" style1="$3" number2="$4" title2="$5" style2="$6"
-  local color1 color2 number_color1 number_color2 column title_width width1 width2
-  column=$((UI_WIDTH / 2 - 2))
-  title_width=$((column - 7))
-  ui_measure_width "$title1"; width1="$UI_TEXT_WIDTH"
-  ui_measure_width "$title2"; width2="$UI_TEXT_WIDTH"
-  if (( UI_WIDTH < 76 || width1 >= title_width || width2 >= title_width )); then
-    ui_action "$number1" "$title1" "$style1"
-    ui_action "$number2" "$title2" "$style2"
-    return 0
-  fi
-  color1="$(ui_color_for_state "$style1")"
-  color2="$(ui_color_for_state "$style2")"
-  number_color1="$color1"; number_color2="$color2"
-  [[ "$style1" != action ]] || number_color1="$CYAN"
-  [[ "$style2" != action ]] || number_color2="$CYAN"
-  printf '  '
-  ui_menu_key "$number1" "$number_color1"
-  printf ' %b' "$color1$BOLD"
-  ui_pad "$title1" "$title_width"
-  printf '%b  ' "$NC"
-  ui_menu_key "$number2" "$number_color2"
-  printf ' %b' "$color2$BOLD"
-  ui_pad "$title2" "$title_width"
-  printf '%b\n' "$NC"
-}
-
 ui_menu_footer() {
-  local label="${1:-返回}" key title color width column index
-  local keys=(0 H Q) titles=("$label" 首页 退出) colors=("$MUTED" "$CYAN" "$MUTED")
+  local label="${1:-返回}" footer_width
   printf '\n'
   if [[ "$label" == 退出 ]]; then
     ui_action 0 "退出" muted
+    printf '\n'
+    return 0
+  fi
+  ui_measure_width "  [0] $label   [H] 首页   [Q] 退出"
+  footer_width="$UI_TEXT_WIDTH"
+  if (( footer_width <= UI_WIDTH )); then
+    printf '  %b[0] %s   [H] 首页   [Q] 退出%b\n' "$MUTED" "$label" "$NC"
   else
-    column=$(((UI_WIDTH - 2) / 3))
-    ui_measure_width "$label"; width="$UI_TEXT_WIDTH"
-    if (( width + 7 >= column )); then
-      ui_action 0 "$label" muted
-      ui_action_pair H "首页" primary Q "退出" muted
-    else
-      printf '  '
-      for index in 0 1 2; do
-        key="${keys[index]}"; title="${titles[index]}"; color="${colors[index]}"
-        ui_menu_key "$key" "$color"
-        printf ' %b%s%b' "$color$BOLD" "$title" "$NC"
-        if (( index < 2 )); then
-          ui_measure_width "$title"; width="$UI_TEXT_WIDTH"
-          ui_repeat ' ' "$((column - 5 - width))"
-        fi
-      done
-      printf '\n'
-    fi
+    ui_action 0 "$label" muted
+    printf '  %b[H] 首页   [Q] 退出%b\n' "$MUTED" "$NC"
   fi
   printf '\n'
 }
@@ -202,7 +169,10 @@ ui_menu_footer() {
 ui_read_choice() {
   local ui_choice_target="$1" ui_choice_answer
   [[ "$ui_choice_target" =~ ^[a-zA-Z_][a-zA-Z0-9_]*$ ]] || return 1
-  ui_choice_answer="$(read_input "${2:-选择}" "${3:-0}")"
+  ui_choice_answer="$(read_input "${2:-选择}" "${3:-0}" 0)"
+  ui_choice_answer="${ui_choice_answer#"${ui_choice_answer%%[![:space:]]*}"}"
+  ui_choice_answer="${ui_choice_answer%"${ui_choice_answer##*[![:space:]]}"}"
+  ui_choice_answer="${ui_choice_answer:-${3:-0}}"
   case "$ui_choice_answer" in
     Q|q) exit 0 ;;
     H|h) navigation_home; return ;;
@@ -213,7 +183,7 @@ ui_read_choice() {
 ui_state_item() {
   local number="$1" title="$2" value="$3" state="${4:-neutral}" hint="${5:-}"
   local color number_color="$CYAN" title_color="$BLUE" detail_width=0 title_width value_width
-  color="$(ui_color_for_state "$state")"
+  ui_color_for_state "$state" color
   if [[ "$number" == "0" ]]; then
     number_color="$MUTED"
     title_color="$MUTED"
@@ -240,21 +210,24 @@ ui_state_item() {
   printf '\n'
 }
 
-ui_kv() {
-  local label="$1" value="$2" value_color="${3:-$WHITE}" value_width
+ui_key_value() {
+  local prefix="$1" prefix_width="$2" label="$3" value="$4" value_color="$5" value_width label_width
   ui_measure_width "$value"; value_width="$UI_TEXT_WIDTH"
-  if (( value_width > UI_WIDTH - UI_LABEL_WIDTH - 6 )); then
-    printf '  %b%s%b\n    %b%s%b\n' "$BLUE" "$label" "$NC" "$value_color" "$value" "$NC"
+  ui_measure_width "$label"; label_width="$UI_TEXT_WIDTH"
+  if (( label_width >= UI_LABEL_WIDTH || prefix_width + UI_LABEL_WIDTH + value_width > UI_WIDTH )); then
+    printf '%b%b%s%b\n%b  %b%s%b\n' "$prefix" "$MUTED" "$label" "$NC" "$prefix" "$value_color" "$value" "$NC"
     return 0
   fi
-  printf '  %b' "$BLUE"
+  printf '%b%b' "$prefix" "$MUTED"
   ui_pad "$label" "$UI_LABEL_WIDTH"
   printf '%b%b%s%b\n' "$NC" "$value_color" "$value" "$NC"
 }
 
+ui_kv() { ui_key_value '  ' 2 "$1" "$2" "${3:-$WHITE}"; }
+
 ui_status() {
   local label="$1" value="$2" state="${3:-neutral}" color
-  color="$(ui_color_for_state "$state")"
+  ui_color_for_state "$state" color
   ui_kv "$label" "● $value" "$color"
 }
 
@@ -269,27 +242,26 @@ ui_check() {
 }
 
 ui_progress() {
-  local label="$1" current="$2" total="$3" unit="${4:-}" percent=0 filled empty color="$GREEN"
-  if [[ "$current" =~ ^[0-9]+$ && "$total" =~ ^[0-9]+$ ]] && (( total > 0 )); then
-    percent=$((current * 100 / total))
+  local label="$1" current="$2" total="$3" unit="${4:-}" percent=0 bar_width=16 filled empty color="$GREEN" bar value
+  if [[ "$current" =~ ^[0-9]{1,16}$ && "$total" =~ ^[0-9]{1,16}$ ]] && (( 10#$total > 0 )); then
+    percent=$((10#$current * 100 / 10#$total))
   fi
   (( percent > 100 )) && percent=100
   (( percent >= 70 )) && color="$YELLOW"
   (( percent >= 90 )) && color="$RED"
-  filled=$((percent * 16 / 100))
-  empty=$((16 - filled))
-  printf '  %b' "$BLUE"
-  ui_pad "$label" "$UI_LABEL_WIDTH"
-  printf '%b%b' "$NC" "$color"
-  ui_repeat '█' "$filled"
-  printf '%b%b' "$NC" "$MUTED"
-  ui_repeat '░' "$empty"
-  printf '%b  %b%3s%%%b  %s/%s %s\n' "$NC" "$color" "$percent" "$NC" "$current" "$total" "$unit"
+  (( UI_WIDTH >= 56 )) || bar_width=8
+  filled=$((percent * bar_width / 100))
+  empty=$((bar_width - filled))
+  printf -v filled '%*s' "$filled" ''
+  printf -v empty '%*s' "$empty" ''
+  printf -v bar '%b%s%b%s%b' "$color" "${filled// /█}" "$MUTED" "${empty// /░}" "$NC"
+  printf -v value '%s  %b%3s%%%b  %s/%s%s' "$bar" "$color" "$percent" "$NC" "$current" "$total" "${unit:+ $unit}"
+  ui_kv "$label" "$value"
 }
 
 ui_section() {
   local title="$1" style="${2:-accent}" color
-  color="$(ui_color_for_state "$style")"
+  ui_color_for_state "$style" color
   printf '\n  %b%s%b\n' "$color$BOLD" "$title" "$NC"
 }
 
@@ -298,37 +270,25 @@ ui_panel_begin() {
   ui_measure_width "$title"; title_width="$UI_TEXT_WIDTH"
   fill=$((UI_WIDTH - title_width - 4))
   (( fill < 1 )) && fill=1
-  printf '\n%b╭─%b %b%s%b %b' "$MAGENTA" "$NC" "$CYAN$BOLD" "$title" "$NC" "$MAGENTA"
+  printf '\n%b╭─%b %b%s%b %b' "$MUTED" "$NC" "$WHITE$BOLD" "$title" "$NC" "$MUTED"
   ui_repeat '─' "$fill"
   printf '%b\n' "$NC"
 }
 
 ui_panel_kv() {
-  local label="$1" value="$2" value_color="${3:-$WHITE}" value_width
-  ui_measure_width "$value"; value_width="$UI_TEXT_WIDTH"
-  if (( value_width > UI_WIDTH - UI_LABEL_WIDTH - 6 )); then
-    printf '%b│%b  %b%s%b\n%b│%b    %b%s%b\n' \
-      "$MAGENTA" "$NC" "$BLUE" "$label" "$NC" \
-      "$MAGENTA" "$NC" "$value_color" "$value" "$NC"
-    return 0
-  fi
-  printf '%b│%b  %b' "$MAGENTA" "$NC" "$BLUE"
-  ui_pad "$label" "$UI_LABEL_WIDTH"
-  printf '%b%b%s%b\n' "$NC" "$value_color" "$value" "$NC"
+  ui_key_value "${MUTED}│${NC}  " 3 "$1" "$2" "${3:-$WHITE}"
 }
 
 ui_panel_end() {
-  printf '%b╰' "$MAGENTA"
+  printf '%b╰' "$MUTED"
   ui_repeat '─' "$((UI_WIDTH - 1))"
   printf '%b\n' "$NC"
 }
 
 ui_stats() {
   local label1="$1" value1="$2" label2="$3" value2="$4" label3="$5" value3="$6"
-  printf '\n  %b%s%b %b%s%b   %b%s%b %b%s%b   %b%s%b %b%s%b\n' \
-    "$MUTED" "$label1" "$NC" "$CYAN$BOLD" "$value1" "$NC" \
-    "$MUTED" "$label2" "$NC" "$GREEN$BOLD" "$value2" "$NC" \
-    "$MUTED" "$label3" "$NC" "$YELLOW$BOLD" "$value3" "$NC"
+  printf '\n'
+  ui_metric_row "$label1" "$value1" primary "$label2" "$value2" primary "$label3" "$value3" primary
 }
 
 ui_health_summary() {
@@ -342,7 +302,7 @@ ui_health_summary() {
 ui_metric_cell() {
   local label="$1" value="$2" state="$3" target="$4"
   local color width padding plain
-  color="$(ui_color_for_state "$state")"
+  ui_color_for_state "$state" color
   plain="● $label  $value"
   ui_measure_width "$plain"; width="$UI_TEXT_WIDTH"
   padding=$((target - width))
@@ -379,7 +339,7 @@ ui_metric_row() {
 
 ui_callout() {
   local state="$1" title="$2" message="${3:-}" color
-  color="$(ui_color_for_state "$state")"
+  ui_color_for_state "$state" color
   printf '  %b┃%b %b%s%b\n' "$color$BOLD" "$NC" "$color$BOLD" "$title" "$NC"
   if [[ -n "$message" ]]; then
     printf '  %b┃%b   %b%s%b\n' "$color" "$NC" "$MUTED" "$message" "$NC"

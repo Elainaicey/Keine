@@ -101,14 +101,15 @@ read_input() {
   local step
   step="$(<"$choice_counter")"
   printf '%s' "$((step + 1))" >"$choice_counter"
-  case "$step" in 0) printf web ;; 1) printf 1 ;; *) printf 0 ;; esac
+  case "$step" in 0) printf web ;; 1) printf 5 ;; *) printf 0 ;; esac
 }
 runtime_with_timeout() { shift; "$@"; }
 docker() {
-  if [[ "$1" == inspect && "$2" == --format ]]; then
+  local id=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  if [[ "$1" == container && "$2" == inspect && "$3" == --format ]]; then
     printf 'inspect\n' >>"$query_counter"
-    printf 'running|healthy|unless-stopped|nginx:stable|2026-01-01T00:00:00.000Z|123\n'
-  elif [[ "$1" == logs ]]; then :
+    printf '%s|/web|running|healthy|unless-stopped|nginx:stable|2026-01-01T00:00:00.000Z|123\n' "$id"
+  elif [[ "$1" == logs && "${*: -1}" == "$id" ]]; then printf 'logs\n' >>"$query_counter"
   else printf 'FAIL: 菜单隐式执行了 %s\n' "$1" >&2; return 1; fi
 }
 # 颜色由已加载的菜单模块消费。
@@ -119,5 +120,6 @@ ui_hint() { :; }; ui_section() { :; }; ui_action() { :; }; pause() { :; }
 ui_menu_footer() { :; }
 docker_container_action
 [[ "$(grep -c '^inspect$' "$query_counter")" == 1 ]] || { printf 'FAIL: 容器返回详情时重复 inspect\n' >&2; exit 1; }
+grep -Fxq logs "$query_counter" || die '日志查询没有使用已确认的完整容器 ID'
 
 printf 'PASS: docker\n'

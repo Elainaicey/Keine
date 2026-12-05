@@ -1,6 +1,6 @@
 # SSH 登录与公钥管理
 
-入口为「安全中心 → SSH 登录与公钥」，或 `keine ssh [账户]`。公钥管理为 `keine ssh-keys [账户]`，只读诊断为 `keine ssh-check [账户]`。不传账户时默认 root；SSH 菜单和公钥菜单均可切换账户。
+入口为「安全中心 → SSH 登录与公钥」，或 `keine ssh [账户]`。公钥管理为 `keine ssh-keys [账户]`，只读诊断为 `keine ssh-check [账户]`。公钥页的 `E` 用于开启公钥认证，`U` 用于切换账户。不传账户时默认 root；SSH 菜单和公钥菜单均可切换账户。
 
 ## 账户与影响范围
 
@@ -52,7 +52,7 @@
 
 ## SSH 出站连接
 
-入口为 SSH 安全中心的「SSH 出站连接」或 `keine ssh-client`，快捷连接为 `keine ssh-connect 名称`。这部分管理本机 root 发起的客户端连接，与入站管理所选账户独立；远端账户可以是 root 或普通用户。
+入口为「网络管理 → SSH 出站连接」或 `keine ssh-client`，快捷连接为 `keine ssh-connect 名称`。这部分管理本机 root 发起的客户端连接，与入站管理所选账户独立；远端账户可以是 root 或普通用户。
 
 1. 选择「生成密钥」，输入名称；由原生 `ssh-keygen` 询问私钥口令，建议设置。
 2. 将显示的公钥添加到远端账户的 `authorized_keys`，例如在远端使用 `keine ssh-keys 账户`。私钥留在发起连接的 VPS。

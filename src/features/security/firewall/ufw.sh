@@ -295,59 +295,88 @@ security_firewall_block_source() {
 }
 
 security_ufw_manage() {
-  local action state defaults logging state_style snapshot
+  local action state label defaults logging state_style snapshot line
   while true; do
+    defaults=""; logging=""
+    state=missing
     if command_exists ufw; then
-      if platform_firewall_active; then state="active"; state_style="$GREEN"; else state="inactive"; state_style="$YELLOW"; fi
-      snapshot="$(LC_ALL=C ufw status verbose 2>/dev/null || true)"
-      defaults="$(awk -F': ' '/^Default:/{print $2;exit}' <<<"$snapshot")"
-      logging="$(awk -F': ' '/^Logging:/{print $2;exit}' <<<"$snapshot")"
-    else
-      state="未安装"
-      state_style="$YELLOW"
-      defaults="—"
-      logging="—"
+      state=unknown
+      if snapshot="$(LC_ALL=C ufw status verbose 2>/dev/null)"; then
+        while IFS= read -r line; do
+          case "$line" in
+            'Status: active') state=active ;;
+            'Status: inactive') state=inactive ;;
+            'Default: '*) defaults="${line#Default: }" ;;
+            'Logging: '*) logging="${line#Logging: }" ;;
+          esac
+        done <<<"$snapshot"
+      fi
     fi
-    ui_page "UFW 防火墙"
+    state_style="$YELLOW"
+    case "$state" in
+      active) label=已启用; state_style="$GREEN" ;;
+      inactive) label=未启用 ;;
+      missing) label=未安装 ;;
+      unknown) label=无法读取 ;;
+    esac
+    ui_page "主机防火墙 › UFW"
     ui_panel_begin "防火墙状态"
-    ui_panel_kv "状态" "● $state" "$state_style"
+    ui_panel_kv "状态" "● $label" "$state_style"
     ui_panel_kv "默认策略" "${defaults:-未知}"
     ui_panel_kv "日志" "${logging:-未知}"
     ui_panel_kv "SSH 端口" "$(detect_ssh_port)/tcp"
     ui_panel_end
-    ui_section "规则" "primary"
-    ui_action 1 "查看完整状态" "action"
-    ui_action 2 "添加放行规则" "success"
-    ui_action 3 "删除编号规则" "danger"
-    ui_section "运行控制" "accent"
-    if [[ "$state" == "active" ]]; then
-      ui_action 5 "禁用防火墙" "danger"
-      ui_action 6 "重新加载规则" "warning"
-    else
-      ui_action 4 "启用基础防火墙" "success"
+    ui_section "运行控制" primary
+    case "$state" in
+      active) ui_action 1 "停用防火墙" danger; ui_action 2 "重新加载规则" warning ;;
+      inactive) ui_action 1 "启用防火墙" success ;;
+      missing) ui_action 1 "安装并启用 UFW" success ;;
+      unknown) ui_hint "请用 sudo keine firewall 读取 UFW 状态。" ;;
+    esac
+    if [[ "$state" == active || "$state" == inactive ]]; then
+      ui_section "访问规则" primary
+      ui_action 3 "查看完整状态" action
+      ui_action 4 "添加放行规则" action
+      ui_action 5 "添加拒绝规则" warning
+      ui_action 6 "阻止来源 IP" warning
+      ui_action 7 "TCP 连接限速" warning
+      ui_action 8 "按编号删除规则" danger
+      ui_section "日志" primary
+      ui_action 9 "调整日志级别" action
     fi
-    ui_action 7 "调整日志级别" "action"
-    ui_action 8 "阻止来源 IP" "danger"
-    ui_action 9 "添加拒绝规则" "danger"
-    ui_action 10 "TCP 连接限速" "warning"
+    ui_action R "刷新状态" accent
     ui_menu_footer "返回"
     ui_read_choice action
     case "$action" in
-      1) security_firewall_status || true; pause ;;
-      2) security_firewall_rule allow || true; pause ;;
-      3) security_firewall_delete_rule || true; pause ;;
-      4) security_enable_firewall || true; pause ;;
-      5)
-        if [[ "$state" == "active" ]]; then security_firewall_disable || true; else warn "UFW 当前未启用。"; fi
-        pause
-        ;;
-      6) security_firewall_reload || true; pause ;;
-      7) security_firewall_logging || true; pause ;;
-      8) security_firewall_block_source "" || true; pause ;;
-      9) security_firewall_rule deny || true; pause ;;
-      10) security_firewall_limit || true; pause ;;
       0) return 0 ;;
-      *) warn "未知选项" ;;
+      R|r) continue ;;
+      1)
+        case "$state" in
+          active) security_firewall_disable || true ;;
+          inactive|missing) security_enable_firewall || true ;;
+          *) warn "无法确认 UFW 状态。" ;;
+        esac
+        ;;
+      2)
+        if [[ "$state" == active ]]; then security_firewall_reload || true; else warn "请先启用 UFW。"; fi
+        ;;
+      3|4|5|6|7|8|9)
+        if [[ "$state" == active || "$state" == inactive ]]; then
+          case "$action" in
+            3) security_firewall_status || true ;;
+            4) security_firewall_rule allow || true ;;
+            5) security_firewall_rule deny || true ;;
+            6) security_firewall_block_source "" || true ;;
+            7) security_firewall_limit || true ;;
+            8) security_firewall_delete_rule || true ;;
+            9) security_firewall_logging || true ;;
+          esac
+        else
+          warn "请先确认 UFW 已安装且状态可读取。"
+        fi
+        ;;
+      *) warn "请选择已显示的操作。" ;;
     esac
+    pause
   done
 }

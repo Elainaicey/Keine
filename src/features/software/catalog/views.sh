@@ -79,7 +79,7 @@ catalog_item_information() {
 }
 
 catalog_item_menu() {
-  local id="$1" record _id category name description packages handler choice state source_label installed candidate repository_status installed_flag distribution_docker
+  local id="$1" record _id category name description packages handler choice state source_label installed candidate repository_status installed_flag distribution_docker install_style install_label
   record="$(catalog_record "$id")" || return 1
   IFS='|' read -r _id category name description packages handler <<<"$record"
   while true; do
@@ -99,7 +99,7 @@ catalog_item_menu() {
       source_label="系统软件仓库（现有安装）"
       distribution_docker=1
     fi
-    ui_page "软件中心 / $name" "$id · $category"
+    ui_page "软件中心 › $name" "$id · $category"
     ui_panel_begin "软件信息"
     ui_panel_kv "状态" "$(catalog_state_badge "$state")"
     ui_panel_kv "当前版本" "$installed"
@@ -114,20 +114,18 @@ catalog_item_menu() {
         "$(catalog_repository_status_color "$repository_status")"
     fi
     ui_panel_end
-    ui_section "软件操作" "primary"
-    if [[ "$state" == "unavailable" ]]; then
-      ui_action 1 "重新检查并安装" "warning"
-    elif [[ "$state" == "absent" || "$state" == "setup" || "$state" == "index-needed" ]]; then
-      if [[ "$state" == "setup" ]]; then
-        ui_action 1 "配置仓库并安装" "success"
-      elif [[ "$state" == index-needed ]]; then
-        ui_action 1 "刷新索引并安装" "warning"
-      else
-        ui_action 1 "安装" "success"
-      fi
-    elif [[ "$state" == "source-warning" && "$installed_flag" -eq 0 ]]; then
-      ui_action 1 "修复仓库并安装" "warning"
-    else
+    install_style=warning; install_label=""
+    case "$state" in
+      setup) install_label="配置仓库并安装"; install_style=success ;;
+      absent) install_label="安装"; install_style=success ;;
+      index-needed) install_label="刷新索引并安装" ;;
+      source-warning) (( installed_flag == 1 )) || install_label="修复仓库并安装" ;;
+      unavailable) [[ "$handler" == official_release ]] || install_label="重新检查并安装" ;;
+    esac
+    ui_section "安装与更新" primary
+    if [[ -n "$install_label" ]]; then
+      ui_action 1 "$install_label" "$install_style"
+    elif (( installed_flag == 1 )); then
       if [[ "$handler" == "official_release" ]] && software_release_managed "$id"; then
         ui_action 2 "检查官方更新" "action"
       elif [[ "$state" == "update" ]]; then
@@ -135,7 +133,8 @@ catalog_item_menu() {
       else
         ui_action 2 "检查更新" "action"
       fi
-      if [[ "$state" != external ]]; then ui_action 3 "移除" "danger"; fi
+    else
+      ui_empty "当前来源没有可安装版本"
     fi
     ui_section "来源与信息" "accent"
     if [[ "$handler" == "official_release" ]]; then
@@ -166,11 +165,15 @@ catalog_item_menu() {
       else ui_action G "指南与相关软件" "accent"; fi
     fi
     ui_action R "刷新索引" "accent"
+    if (( installed_flag == 1 )) && [[ "$state" != external ]]; then
+      ui_section "移除" primary
+      ui_action 3 "移除软件" danger
+    fi
     ui_menu_footer "返回"
     ui_read_choice choice
     case "$choice" in
       1)
-        if [[ "$state" == "absent" || "$state" == "setup" || "$state" == index-needed || ( "$state" == unavailable && "$handler" != official_release ) || ( "$state" == "source-warning" && "$installed_flag" -eq 0 ) ]]; then
+        if [[ -n "$install_label" ]]; then
           catalog_install "$id" || true
         elif [[ "$state" == "unavailable" ]]; then
           warn "当前系统软件源未提供 $name。"
@@ -184,7 +187,11 @@ catalog_item_menu() {
         pause
         ;;
       3)
-        if (( installed_flag == 1 )); then catalog_remove "$id" || true; else warn "$name 尚未安装。"; fi
+        if (( installed_flag == 1 )) && [[ "$state" != external ]]; then
+          catalog_remove "$id" || true
+        else
+          warn "当前软件条目不可从此页移除。"
+        fi
         pause
         ;;
       4)
@@ -228,7 +235,7 @@ catalog_item_menu() {
       M|m) if [[ "$id" == frps || "$id" == frpc ]]; then frp_role_menu "$id"; fi ;;
       G|g) catalog_guide_view "$id" || true ;;
       R|r) catalog_refresh_index || true; pause ;;
-      *) warn "未知选项" ;;
+      *) warn "请选择已显示的操作。"; pause ;;
     esac
   done
 }
@@ -250,12 +257,12 @@ catalog_categories_view() {
     ui_menu_footer "返回"
     ui_read_choice choice
     [[ "$choice" == "0" ]] && return 0
-    if [[ ! "$choice" =~ ^[0-9]+$ ]] || (( choice < 1 || choice > ${#entries[@]} )); then
+    if ! valid_uint_range "$choice" 1 "${#entries[@]}"; then
       warn "无效分类编号：$choice"
       pause
       continue
     fi
-    selected="${entries[$((choice - 1))]}"
+    selected="${entries[$((10#$choice - 1))]}"
     IFS='|' read -r category count <<<"$selected"
     catalog_browse_view category "$category" "软件中心 / $category" ""
   done
@@ -349,13 +356,15 @@ software_catalog_menu() {
     IFS='|' read -r total installed updates <<<"$stats"
     ui_page "软件中心"
     ui_stats "目录" "$total" "已安装" "$installed" "仓库更新" "$updates"
-    ui_section "浏览" "primary"
+    ui_section "查找软件" primary
+    ui_hint "可直接输入名称或软件 ID。"
     ui_item A "分类浏览"
-    ui_item I "已安装"
-    ui_item S "软件来源"
-    ui_section "更新" "accent"
+    ui_section "安装与更新" primary
+    ui_item I "已安装软件"
     ui_action U "仓库更新" "warning"
     ui_action O "官方更新" "success"
+    ui_section "软件来源" primary
+    ui_item S "按来源浏览"
     ui_action R "刷新索引" "accent"
     ui_menu_footer "返回"
     ui_read_choice input "选择或搜索"

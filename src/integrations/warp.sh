@@ -54,19 +54,28 @@ warp_client_action() {
 }
 
 warp_menu() {
-  local profiles=() choice profile unit index
+  local profiles=() choice profile unit index connection
   while true; do
-    ui_page "WARP 与 WireGuard" "原生识别与控制 · 无需由本项目安装"
+    ui_page "网络管理 › WARP 与 WireGuard"
+    connection="$(warp_connection_value || true)"
     ui_panel_begin "官方客户端"
     if command_exists warp-cli; then
       ui_panel_kv "版本" "$(runtime_with_timeout 8 warp-cli --version 2>/dev/null || true)" "$CYAN"
-      ui_panel_kv "连接" "$(warp_connection_value || printf '未连接 / 未注册 / 服务不可用')"
+      case "$connection" in
+        connected) ui_panel_kv "连接" "已连接" "$GREEN" ;;
+        disconnected) ui_panel_kv "连接" "已断开" "$YELLOW" ;;
+        *) ui_panel_kv "连接" "状态不可用" ;;
+      esac
       ui_panel_kv "服务" "$(systemctl is-active warp-svc.service 2>/dev/null || true)"
     else ui_panel_kv "安装" "未检测到 warp-cli"; fi
     ui_panel_end
-    ui_action 1 "连接官方 WARP" "success"
-    ui_action 2 "断开官方 WARP" "warning"
-    ui_action 3 "客户端服务" "action" "启动、关停、自启与日志"
+    ui_section "官方客户端操作" primary
+    case "$connection" in
+      disconnected) ui_action 1 "连接 WARP" success ;;
+      connected) ui_action 1 "断开 WARP" warning ;;
+      *) ui_hint "获取连接状态后即可操作。" ;;
+    esac
+    if service_exists warp-svc.service; then ui_action 2 "客户端服务与日志" action; fi
     mapfile -t profiles < <(warp_wireguard_profiles)
     ui_section "已有 WireGuard / wgcf 隧道" "accent"
     if ((${#profiles[@]} == 0)); then ui_note "未发现 WARP 配置；不安装或接管外部脚本。"; fi
@@ -78,13 +87,15 @@ warp_menu() {
     ui_read_choice choice
     case "$choice" in
       0) return 0 ;;
-      1|2)
-        if command_exists warp-cli; then
-          if [[ "$choice" == 1 ]]; then warp_client_action connect || true; else warp_client_action disconnect || true; fi
-        else warn "未检测到官方客户端；wgcf 安装请选择下方隧道。"; fi
+      1)
+        case "$connection" in
+          disconnected) warp_client_action connect || true ;;
+          connected) warp_client_action disconnect || true ;;
+          *) warn "没有可用的 WARP 连接状态。" ;;
+        esac
         pause
         ;;
-      3)
+      2)
         if service_exists warp-svc.service; then services_select warp-svc.service; else warn "没有官方 WARP 服务。"; pause; fi
         ;;
       *)

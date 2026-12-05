@@ -71,26 +71,31 @@ apps_service_detail() {
       "任务" "${tasks:-—}" "primary" \
       "累计 CPU" "$(services_format_cpu_time "$cpu_time")" "primary"
 
+    ui_section "运行控制" primary
+    ui_action 1 "$lifecycle_label" "$lifecycle_style"
+    ui_action 2 "重启服务" "$([[ "$state" == "active" ]] && printf 'warning' || printf 'disabled')"
+    ui_action 3 "$boot_label" "$boot_style"
+    ui_action 4 "完整 systemd 管理" "action"
     ui_section "观察与诊断" "primary"
-    ui_action_pair 1 "运行健康" "action" 2 "监听端口" "action"
-    ui_action_pair 3 "配置资产" "action" 4 "数据与占用" "warning"
-    ui_action 5 "最近日志" "action"
+    ui_action 5 "运行健康" "action"
+    ui_action 6 "监听端口" "action"
+    ui_action 7 "配置资产" "action"
+    ui_action 8 "数据与占用" "warning"
+    ui_action 9 "最近日志" "action"
 
     ui_section "配置" "accent"
     if apps_service_config_validation_supported "$app_id"; then
-      ui_action 6 "检查配置" "action"
+      ui_action 10 "检查配置" "action"
     else
-      ui_action 6 "检查配置" "disabled" "不支持"
+      ui_action 10 "检查配置" "disabled" "不支持"
     fi
     if apps_service_reload_supported "$app_id"; then
-      ui_action 7 "检查并 reload" "warning"
+      ui_action 11 "检查并 reload" "warning"
     else
-      ui_action 7 "检查并 reload" "disabled" "不支持"
+      ui_action 11 "检查并 reload" "disabled" "不支持"
     fi
 
-    ui_section "生命周期" "primary"
-    ui_action_pair 8 "$lifecycle_label" "$lifecycle_style" 9 "重启服务" "$([[ "$state" == "active" ]] && printf 'warning' || printf 'disabled')"
-    ui_action_pair 10 "$boot_label" "$boot_style" 11 "完整 systemd 管理" "action"
+    ui_section "关联管理" primary
     if [[ -n "$catalog_id" ]]; then
       ui_action 12 "软件版本与更新" "action"
     else
@@ -105,31 +110,29 @@ apps_service_detail() {
     ui_menu_footer "返回"
     ui_read_choice action
     case "$action" in
-      1) apps_service_health "$app_id" ;;
-      2) apps_service_listeners_view "$app_id" ;;
-      3) apps_service_configuration_view "$app_id" ;;
-      4) apps_service_data_view "$app_id" ;;
-      5) services_logs "$service" ;;
-      6)
+      5) apps_service_health "$app_id" ;;
+      6) apps_service_listeners_view "$app_id" ;;
+      7) apps_service_configuration_view "$app_id" ;;
+      8) apps_service_data_view "$app_id" ;;
+      9) services_logs "$service" ;;
+      10)
         if apps_service_config_validation_supported "$app_id"; then apps_service_config_validate "$app_id" || true
         else warn "该应用没有可用的配置检查。"; fi
         ;;
-      7)
+      11)
         if apps_service_reload_supported "$app_id"; then apps_service_reload "$app_id" || true
         else warn "该应用没有安全 reload 流程。"; fi
         ;;
-      8) apps_service_lifecycle_action "$app_id" "$lifecycle_verb" || true; continue ;;
-      9)
+      1) apps_service_lifecycle_action "$app_id" "$lifecycle_verb" || true ;;
+      2)
         if [[ "$state" == "active" ]]; then apps_service_lifecycle_action "$app_id" restart || true
         else warn "$label 当前未运行，请先启动服务。"; fi
-        continue
         ;;
-      10)
+      3)
         if [[ -n "$boot_verb" ]]; then apps_service_lifecycle_action "$app_id" "$boot_verb" || true
         else warn "$service 的开机策略为 $enabled，不能通过通用流程切换。"; fi
-        continue
         ;;
-      11) services_select "$service"; apps_service_cache_invalidate; continue ;;
+      4) services_select "$service"; apps_service_cache_invalidate; continue ;;
       12)
         if [[ -n "$catalog_id" ]]; then catalog_item_menu "$catalog_id"
         else warn "该应用没有可验证的软件目录来源。"; fi

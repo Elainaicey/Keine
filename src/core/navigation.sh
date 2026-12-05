@@ -26,31 +26,37 @@ navigation_dispatch() {
 }
 
 navigation_menu() {
-  local choice row number _id section title handler _hint previous section_style
-  local rows=()
+  local choice number _id section title handler hint previous
+  local -a numbers=()
+  local -A sections=() titles=() handlers=() hints=()
   platform_detect
+  while IFS='|' read -r number _id section title handler hint; do
+    [[ "$number" =~ ^[1-9][0-9]{0,2}$ && -n "$title" && -n "$handler" ]] || continue
+    numbers+=("$number")
+    sections[$number]="$section"; titles[$number]="$title"
+    handlers[$number]="$handler"; hints[$number]="$hint"
+  done <"$CONFIG_DIR/navigation.tsv"
+  ((${#numbers[@]} > 0)) || die "首页菜单配置为空。"
   while true; do
-    mapfile -t rows < <(awk -F '|' '!/^#/ && NF==6' "$CONFIG_DIR/navigation.tsv")
     ui_banner
     ui_context "$OS_NAME · $ARCH · ${MEMORY_MB} MB RAM"
     previous=""
-    for row in "${rows[@]}"; do
-      IFS='|' read -r number _id section title handler _hint <<<"$row"
+    for number in "${numbers[@]}"; do
+      section="${sections[$number]}"
       if [[ "$section" != "$previous" ]]; then
-        case "$section" in 主机管理) section_style=primary ;; 软件与应用) section_style=accent ;; *) section_style=warning ;; esac
-        ui_section "$section" "$section_style"; previous="$section"
+        ui_section "$section" primary
+        previous="$section"
       fi
-      ui_item "$number" "$title"
+      ui_action "$number" "${titles[$number]}" action "${hints[$number]}"
     done
     ui_menu_footer "退出"
     ui_read_choice choice
     [[ "$choice" != 0 ]] || return 0
-    handler=""
-    for row in "${rows[@]}"; do
-      IFS='|' read -r number _id section title handler _hint <<<"$row"
-      [[ "$number" != "$choice" ]] || break
-      handler=""
-    done
-    if [[ -n "$handler" ]]; then navigation_dispatch "$handler" || true; else warn "未知选项：$choice"; pause; fi
+    if [[ "$choice" =~ ^[1-9][0-9]{0,2}$ ]] && [[ -n "${handlers[$choice]:-}" ]]; then
+      navigation_dispatch "${handlers[$choice]}" || pause
+    else
+      warn "请选择菜单中的编号。"
+      pause
+    fi
   done
 }

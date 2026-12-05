@@ -67,8 +67,11 @@ system_package_source_rows() {
 
 system_package_index_age() {
   local latest now age hours
-  latest="$(find /var/lib/apt/lists -maxdepth 1 -type f -printf '%T@\n' 2>/dev/null |
-    sort -nr | head -n 1 | cut -d. -f1)"
+  if ! latest="$(find /var/lib/apt/lists -maxdepth 1 -type f -printf '%T@\n' 2>/dev/null |
+    awk '$1 > max {max=$1} END {if (max > 0) printf "%.0f", int(max)}')"; then
+    printf '无法读取索引时间'
+    return 0
+  fi
   [[ "$latest" =~ ^[0-9]+$ ]] || { printf '尚无本地索引'; return 0; }
   now="$(date +%s)"
   age=$((now - latest))
@@ -232,28 +235,45 @@ system_package_cache_clean() {
   ui_success "APT 缓存已清理：$before → $after"
 }
 
-system_package_health() {
-  local interactive="${1:-1}" audit updates security_updates held autoremove sources cache_size apt_state choice
-  while true; do
-    audit="$(dpkg --audit 2>/dev/null || true)"
-    updates="$(system_package_upgradable_rows | awk 'NF {count++} END {print count+0}')"
-    security_updates="$(system_package_security_rows | awk 'NF {count++} END {print count+0}')"
-    held="$(apt-mark showhold 2>/dev/null | awk 'NF {count++} END {print count+0}')"
-    autoremove="$(system_package_autoremove_rows | awk 'NF {count++} END {print count+0}')"
-    sources="$(system_package_source_rows | awk 'NF {count++} END {print count+0}')"
-    cache_size="$(du -sh /var/cache/apt/archives 2>/dev/null | awk '{print $1}' || printf '未知')"
-    if apt-get -o Debug::NoLocking=true check >/dev/null 2>&1; then apt_state="正常"; else apt_state="异常"; fi
+system_package_count() {
+  local rows
+  if rows="$("$@" 2>/dev/null)"; then
+    awk 'NF {count++} END {print count+0}' <<<"$rows"
+  else
+    printf '未知'
+  fi
+}
 
-    ui_page "软件包健康"
+system_package_health() {
+  local interactive="${1:-1}" audit_output dpkg_state dpkg_color updates security_updates held autoremove sources cache_size apt_state choice index_age reboot_state refresh=1
+  while true; do
+    if (( refresh == 1 )); then
+      if audit_output="$(dpkg --audit 2>/dev/null)"; then
+        if [[ -n "$audit_output" ]]; then dpkg_state="有未完成配置"; dpkg_color="$RED"
+        else dpkg_state="正常"; dpkg_color="$GREEN"; fi
+      else dpkg_state="无法读取"; dpkg_color="$YELLOW"; fi
+      updates="$(system_package_count system_package_upgradable_rows)"
+      security_updates="$(system_package_count system_package_security_rows)"
+      held="$(system_package_count apt-mark showhold)"
+      autoremove="$(system_package_count system_package_autoremove_rows)"
+      sources="$(system_package_count system_package_source_rows)"
+      cache_size="$(du -sh /var/cache/apt/archives 2>/dev/null | awk '{print $1}' || printf '未知')"
+      index_age="$(system_package_index_age)"
+      if [[ -f /var/run/reboot-required ]]; then reboot_state="需要安排重启"; else reboot_state="当前不需要"; fi
+      if apt-get -o Debug::NoLocking=true check >/dev/null 2>&1; then apt_state="正常"; else apt_state="检查未通过"; fi
+      refresh=0
+    fi
+
+    ui_page "系统管理 › 软件包维护"
     ui_stats "可更新" "$updates" "安全更新" "$security_updates" "自动清理" "$autoremove"
     ui_panel_begin "状态摘要"
-    ui_panel_kv "dpkg" "$([[ -z "$audit" ]] && printf '正常' || printf '存在未完成配置')" "$([[ -z "$audit" ]] && printf '%s' "$GREEN" || printf '%s' "$RED")"
+    ui_panel_kv "dpkg" "$dpkg_state" "$dpkg_color"
     ui_panel_kv "APT 依赖" "$apt_state" "$([[ "$apt_state" == "正常" ]] && printf '%s' "$GREEN" || printf '%s' "$RED")"
-    ui_panel_kv "被保留" "$held 个"
-    ui_panel_kv "启用来源" "$sources 个"
-    ui_panel_kv "索引时间" "$(system_package_index_age)"
+    ui_panel_kv "被保留" "$held"
+    ui_panel_kv "启用来源" "$sources"
+    ui_panel_kv "索引时间" "$index_age"
     ui_panel_kv "下载缓存" "$cache_size"
-    ui_panel_kv "重启需求" "$([[ -f /var/run/reboot-required ]] && printf '需要安排重启' || printf '当前不需要')"
+    ui_panel_kv "重启需求" "$reboot_state"
     ui_panel_end
 
     if [[ "$interactive" -eq 0 ]]; then
@@ -261,38 +281,44 @@ system_package_health() {
       return 0
     fi
 
-    ui_section "查看与管理" "primary"
-    ui_action 1 "全部更新" "action"
-    ui_action 2 "安全更新" "warning"
-    ui_action 3 "管理 hold" "action"
-    ui_action 4 "APT 来源" "action"
-    ui_action 5 "检查并修复状态" "$([[ -z "$audit" && "$apt_state" == "正常" ]] && printf 'success' || printf 'danger')"
-    ui_action 6 "清理残留依赖" "$([[ "$autoremove" -eq 0 ]] && printf 'disabled' || printf 'warning')"
-    ui_action 7 "清理下载缓存" "warning"
-    ui_action 8 "刷新索引" "accent"
-    ui_action 9 "系统更新" "warning"
+    ui_section "更新与修复" primary
+    ui_action 1 "系统更新" action
+    ui_action 2 "检查并修复软件包" warning
+    ui_action 3 "查看更新清单" action
+    ui_action 4 "查看安全更新" action
+    ui_section "来源与版本" primary
+    ui_action 5 "查看 APT 来源" action
+    ui_action 6 "保留软件包版本（hold）" action
+    ui_action 7 "刷新 APT 索引" action
+    ui_section "清理" primary
+    ui_action 8 "清理下载缓存" warning
+    if [[ "$autoremove" != 0 ]]; then ui_action 9 "清理残留依赖" warning; fi
+    ui_action R "刷新状态摘要" accent
     ui_menu_footer "返回"
     ui_read_choice choice
     case "$choice" in
-      1) system_package_updates_view all ;;
-      2) system_package_updates_view security ;;
-      3) system_package_hold_manage || true ;;
-      4) system_package_sources_view ;;
-      5) system_package_repair || true ;;
-      6)
-        if [[ "$autoremove" -eq 0 ]]; then info "当前没有可自动移除的软件包."; else system_package_autoremove || true; fi
-        ;;
-      7) system_package_cache_clean || true ;;
-      8)
-        confirm "立即刷新全部 APT 软件索引？" || { pause; continue; }
+      1) system_update_menu || pause; refresh=1; continue ;;
+      2) system_package_repair || true; refresh=1 ;;
+      3) system_package_updates_view all || true ;;
+      4) system_package_updates_view security || true ;;
+      5) system_package_sources_view || true ;;
+      6) system_package_hold_manage || true; refresh=1 ;;
+      7)
+        confirm "立即刷新全部 APT 软件索引？" || continue
         require_root
         package_invalidate_index
         package_update_index && ui_success "APT 索引刷新完成。"
         catalog_cache_invalidate
+        refresh=1
         ;;
-      9) system_update_menu; continue ;;
+      8) system_package_cache_clean || true; refresh=1 ;;
+      9)
+        if [[ "$autoremove" == 0 ]]; then info "当前没有可自动移除的软件包。"
+        else system_package_autoremove || true; refresh=1; fi
+        ;;
+      R|r) refresh=1; continue ;;
       0) return 0 ;;
-      *) warn "未知选项：$choice"; continue ;;
+      *) warn "请选择已显示的操作。" ;;
     esac
     pause
   done

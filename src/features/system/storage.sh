@@ -10,8 +10,10 @@ system_storage_allowed_root() {
 system_storage_pick_root() {
   local choice storage_target="$1" selected_root
   [[ "$storage_target" =~ ^[a-zA-Z_][a-zA-Z0-9_]*$ ]] || return 1
-  ui_action_pair 1 "/var" "action" 2 "/home" "action"
-  ui_action_pair 3 "/opt" "action" 4 "/srv" "action"
+  ui_action 1 "/var" "action"
+  ui_action 2 "/home" "action"
+  ui_action 3 "/opt" "action"
+  ui_action 4 "/srv" "action"
   ui_action 5 "/tmp" "action"
   ui_menu_footer "取消"
   ui_read_choice choice
@@ -130,7 +132,7 @@ system_storage_deleted_files() {
 
 system_storage_overview() {
   local readonly_mounts
-  ui_page "存储中心" "文件系统、inode、分类占用、挂载与异常占用"
+  ui_page "存储与磁盘"
   ui_section "块设备" "primary"
   if command_exists lsblk; then
     lsblk -o NAME,TYPE,FSTYPE,SIZE,FSAVAIL,FSUSE%,MOUNTPOINTS 2>/dev/null
@@ -150,25 +152,35 @@ system_storage_overview() {
 
 system_disk_usage() {
   local interactive="${1:-1}" choice
-  while true; do
+  if [[ "$interactive" -eq 0 ]]; then
     system_storage_overview
-    [[ "$interactive" -eq 1 ]] || return 0
-    ui_section "按需分析" "accent"
-    ui_action_pair 1 "分类占用" "action" 2 "最大目录" "action"
-    ui_action_pair 3 "最大文件" "action" 4 "挂载与 fstab" "action"
-    ui_action 5 "已删除占用" "action"
-    ui_action 6 "磁盘挂载与扩容" "action"
+    return
+  fi
+  while true; do
+    ui_page "系统管理 › 存储与磁盘"
+    ui_section "存储管理" primary
+    ui_item 1 "磁盘挂载与扩容"
+    ui_item 2 "Swap 管理"
+    ui_section "空间分析" primary
+    ui_item 3 "存储概览" "块设备、容量与 inode"
+    ui_item 4 "分类占用"
+    ui_item 5 "最大目录"
+    ui_item 6 "最大文件"
+    ui_item 7 "已删除文件占用"
+    ui_item 8 "挂载与 fstab 检查"
     ui_menu_footer "返回"
     ui_read_choice choice
     case "$choice" in
-      1) system_storage_categories_view ;;
-      2) system_storage_largest_directories ;;
-      3) system_storage_largest_files ;;
-      4) system_storage_mounts_view || true ;;
-      5) system_storage_deleted_files ;;
-      6) storage_disks_menu; continue ;;
+      1) storage_disks_menu || pause; continue ;;
+      2) system_swap_manage || pause; continue ;;
+      3) system_storage_overview || true ;;
+      4) system_storage_categories_view ;;
+      5) system_storage_largest_directories ;;
+      6) system_storage_largest_files ;;
+      7) system_storage_deleted_files ;;
+      8) system_storage_mounts_view || true ;;
       0) return 0 ;;
-      *) warn "未知选项：$choice"; continue ;;
+      *) warn "请选择菜单中的编号。" ;;
     esac
     pause
   done

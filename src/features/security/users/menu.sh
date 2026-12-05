@@ -46,25 +46,26 @@ users_menu() {
   local choice user _pw uid _gid _gecos home shell
   require_root
   while true; do
-    ui_page '用户与 sudo'
+    ui_page '安全中心 › 用户与 sudo'
+    ui_section 'root 账户' primary
+    ui_action 1 '修改 root 密码' warning
+    ui_section '普通账户' primary
     while IFS=: read -r user _pw uid _gid _gecos home shell; do
       [[ "$uid" =~ ^[0-9]+$ ]] || continue
       (( uid >= 1000 && uid < 65534 )) || continue
       ui_kv "$(terminal_safe_text "$user")" "$uid · $(terminal_safe_text "$home") · $(terminal_safe_text "$shell")"
     done <"$USER_PASSWD_FILE"
-    ui_action 1 '创建普通账户' action
-    ui_action 2 '管理已有账户' action
-    ui_section 'root 账户' primary
-    ui_action 3 '修改 root 密码' warning
+    ui_action 2 '创建普通账户' action
+    ui_action 3 '管理已有账户' action
     ui_menu_footer '返回'; ui_read_choice choice
     case "$choice" in
       0) return 0 ;;
-      3) user_root_password || true; pause ;;
-      1|2)
+      1) user_root_password || true; pause ;;
+      2|3)
         user="$(read_input '账户名（0 返回）')"; [[ "$user" != 0 ]] || continue
-        if [[ "$choice" == 1 ]]; then user_create "$user" || true; pause
+        if [[ "$choice" == 2 ]]; then user_create "$user" || true; pause
         else user_detail "$user" || { warn '账户不在可管理范围。'; pause; }; fi ;;
-      *) warn '未知选项' ;;
+      *) warn '请选择菜单中的编号。'; pause ;;
     esac
   done
 }

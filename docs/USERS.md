@@ -1,6 +1,6 @@
 # 用户与 sudo 管理
 
-入口：「系统管理 → 用户与 sudo」、「安全中心 → 用户与 sudo」或 `keine users`。所有操作由 root 执行，目标账户明确选择，不按云厂商区分。
+入口：「安全中心 → 用户与 sudo」或 `keine users`。所有操作由 root 执行，目标账户明确选择，不按云厂商区分。
 
 ## 账户与登录
 
@@ -13,7 +13,7 @@
 
 ## 修改 root 密码
 
-运行 `keine users`，选择 `[3] 修改 root 密码`。确认后由 `passwd root` 提示输入新密码，keine 审计记录操作事件，无需读取新密码。能否用新密码通过 SSH 登录仍取决于现有 SSH 策略。
+运行 `keine users`，选择 `[1] 修改 root 密码`。确认后由 `passwd root` 提示输入新密码，keine 审计记录操作事件，无需读取新密码。能否用新密码通过 SSH 登录仍取决于现有 SSH 策略。
 
 ## sudo 权限
 

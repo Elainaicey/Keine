@@ -362,23 +362,25 @@ security_ssh_keys_menu() {
   local choice
   while true; do
     security_ssh_keys_list || true
-    ui_section "管理" "accent"
+    ui_section "认证" primary
+    ui_action E "开启公钥认证" action
+    ui_action U "切换管理账户" action
+    ui_section "公钥操作" primary
     ui_action 1 "添加 / 导入公钥" "action"
     ui_action 2 "管理已有公钥" "action"
+    ui_section "诊断与恢复" primary
     ui_action 3 "登录诊断" "action"
-    ui_action 4 "开启公钥认证" "action"
-    ui_action U "切换账户" "action" "当前：$(security_ssh_user)"
-    ui_section "恢复" "warning"
-    ui_action 5 "恢复公钥基线" "warning"
+    ui_action 5 "恢复公钥基线" warning
     ui_menu_footer "返回"; ui_read_choice choice
     case "$choice" in
       1) security_ssh_keys_locked add || true ;;
       2) security_ssh_keys_locked change || true ;;
       3) security_ssh_login_diagnose || true ;;
-      4) security_ssh_keys_locked enable || true ;;
+      E|e) security_ssh_keys_locked enable || true ;;
       5) security_ssh_keys_locked restore || true ;;
-      U|u) security_ssh_account_select || true; continue ;;
-      0) return 0 ;; *) warn "未知选项"; continue ;;
+      U|u) security_ssh_account_select || pause; continue ;;
+      0) return 0 ;;
+      *) warn "请选择已显示的操作。" ;;
     esac
     pause
   done

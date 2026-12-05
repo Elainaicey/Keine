@@ -128,6 +128,32 @@ for protected_pid in 1 "$$" "$PPID"; do
 done
 process_exists "$$" || { printf 'FAIL: 无法识别当前进程\n' >&2; exit 1; }
 
+# Process actions use these stubs through the sourced module.
+# shellcheck disable=SC2317,SC2329
+(
+  # A name containing a closing parenthesis must not shift the /proc stat fields.
+  # Use stubs for every write and system query in this scenario.
+  cat() {
+    [[ "$2" == /proc/314/stat ]] || die '查询了错误的进程'
+    printf '314 (worker ) stage) S'
+    printf ' 0%.0s' {1..18}
+    printf ' %s 9\n' "$start_tick"
+  }
+  process_exists() { [[ "$1" == 314 ]]; }
+  process_is_protected() { return 1; }
+  process_command_line() { printf 'worker stage'; }
+  require_root() { :; }
+  ui_panel_begin() { :; }
+  ui_panel_kv() { :; }
+  ui_panel_end() { :; }
+  confirm() { start_tick=100; }
+  run() { die 'PID 发生复用后仍执行了信号操作'; }
+  start_tick=99
+  [[ "$(process_identity 314)" == 99 ]] || die '进程身份字段解析失败'
+  if process_signal 314 TERM 99; then die '忽略了确认期间的进程身份变化'; fi
+  [[ "$start_tick" == 100 ]] || die '测试没有到达操作确认'
+) >/dev/null 2>&1
+
 valid_network_target github.com || { printf 'FAIL: 正常域名被拒绝\n' >&2; exit 1; }
 valid_network_target 2001:db8::1 || { printf 'FAIL: 正常 IPv6 被拒绝\n' >&2; exit 1; }
 if valid_network_target '../host' || valid_network_target 'host;reboot'; then

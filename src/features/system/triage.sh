@@ -137,9 +137,12 @@ system_triage() {
     system_triage_report
     [[ "$interactive" -eq 1 ]] || return 0
     ui_section "继续定位" "primary"
-    ui_action_pair 1 "失败服务" "danger" 2 "Journal 查询" "action"
-    ui_action_pair 3 "进程与资源" "action" 4 "存储中心" "action"
-    ui_action_pair 5 "网络诊断" "action" 6 "安全基线" "action"
+    ui_action 1 "失败服务" "danger"
+    ui_action 2 "Journal 查询" "action"
+    ui_action 3 "进程与资源" "action"
+    ui_action 4 "存储与磁盘" "action"
+    ui_action 5 "网络诊断" "action"
+    ui_action 6 "安全基线" "action"
     if command_exists docker; then ui_action 7 "Docker 健康" "action"; else ui_action 7 "Docker 健康" "disabled" "Docker 未安装"; fi
     ui_menu_footer "返回"
     ui_read_choice choice

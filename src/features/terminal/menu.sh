@@ -60,11 +60,14 @@ terminal_menu() {
   local rows=() record id name _kind _handler project description index choice provider installed version action user home shell result
   while true; do
     mapfile -t rows < <(awk -F '|' '!/^#/ && NF==6' "$CONFIG_DIR/terminal.tsv")
-    ui_page "系统 / 终端与美化"
+    ui_page "系统管理 › 终端与美化"
     user="$(software_target_user)"; home="$(software_target_home "$user")"
     shell="$(terminal_login_shell "$user" || printf unsupported)"
     ui_kv "配置用户" "$user"
     ui_kv "登录 Shell" "$shell"
+    ui_section "Shell 设置" primary
+    ui_action S "切换 root 默认 Shell" warning
+    ui_section "提示符与美化" primary
     for index in "${!rows[@]}"; do
       IFS='|' read -r id name _kind _handler project description <<<"${rows[$index]}"
       installed="未安装"; version="官方安装"; action="muted"
@@ -77,10 +80,9 @@ terminal_menu() {
       if [[ "$id" != oh-my-zsh && "$action" != warning ]] && software_prompt_active "$id"; then installed="已配置 · $shell"; action="primary"; fi
       ui_state_item "$((index + 1))" "$name" "$installed" "$action" "$version"
     done
-    ui_section "配置" "accent"
+    ui_section "检查与恢复" primary
     ui_action D "生效诊断" "action"
     ui_action R "恢复原始配置" "warning"
-    ui_action S "默认 Shell" "action"
     ui_menu_footer "返回"
     ui_read_choice choice
     case "$choice" in

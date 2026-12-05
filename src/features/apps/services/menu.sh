@@ -20,10 +20,8 @@ apps_service_manage() {
     if apps_service_cached_exists "$service"; then
       apps_service_detail "$app_id"
     elif [[ -n "$catalog_id" ]]; then
-      ui_note "$label 尚未安装，将进入单项软件安装流程。"
-      catalog_install "$catalog_id" || true
+      catalog_item_menu "$catalog_id" || pause
       apps_service_cache_invalidate
-      pause
     else
       warn "$label 未安装，当前只管理已经存在的 $service。"
       pause

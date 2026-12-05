@@ -29,6 +29,12 @@ audit() { :; }
 apply_ok() { return 0; }
 apply_fail() { return 1; }
 
+gai_fixture="$NODE_TEST_ROOT/gai.conf"
+printf 'precedence ::1/128 60\n# BEGIN keine\nprecedence ::ffff:0:0/96 100\n# END keine\nprecedence ::/0 40\n' >"$gai_fixture"
+[[ "$(network_address_preference_payload 2 "$gai_fixture")" == $'precedence ::1/128 60\nprecedence ::/0 40' ]] || die '移除优先级设置修改了外部规则'
+printf '# BEGIN keine\n' >>"$gai_fixture"
+if network_address_preference_payload 1 "$gai_fixture" >/dev/null; then die '接受了不成对的托管标记'; fi
+
 [[ "$(network_dns_addresses '1.1.1.1,2606:4700:4700::1111')" == $'1.1.1.1\n2606:4700:4700::1111' ]] || die 'DNS 列表解析错误'
 for invalid in '1.1.1.1.' '0.0.0.0' '1.1.1.1;reboot' '::1:' $'1.1.1.1\n2.2.2.2' '1.1.1.1,2.2.2.2,3.3.3.3,4.4.4.4'; do
   if network_dns_addresses "$invalid" >/dev/null 2>&1; then die "接受了无效 DNS：$invalid"; fi

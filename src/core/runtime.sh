@@ -80,17 +80,21 @@ runtime_with_timeout() {
 }
 
 read_input() {
-  local prompt default_value answer label
+  local prompt default_value eof_value answer label
   prompt="$1"
   default_value="${2:-}"
+  eof_value="${3-$default_value}"
   answer=""
   label="$prompt"
   [[ -n "$default_value" ]] && label+=" [$default_value]"
   label+=": "
   if [[ -t 0 ]]; then
-    read -r -p "$label" answer || true
+    IFS= read -r -p "$label" answer || { printf '%s' "$eof_value"; return; }
   elif [[ -t 2 && -r /dev/tty ]]; then
-    read -r -p "$label" answer </dev/tty || true
+    IFS= read -r -p "$label" answer </dev/tty || { printf '%s' "$eof_value"; return; }
+  else
+    printf '%s' "$eof_value"
+    return
   fi
   printf '%s' "${answer:-$default_value}"
 }

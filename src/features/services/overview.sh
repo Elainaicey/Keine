@@ -43,8 +43,10 @@ services_browser() {
     ui_page "服务浏览与管理"
     ui_stats "运行中" "$running" "失败" "$failed" "管理范围" "service"
     ui_section "浏览方式" "primary"
-    ui_action_pair 1 "失败服务" "danger" 2 "运行中服务" "success"
-    ui_action_pair 3 "按关键词查找" "action" 4 "输入完整服务名" "action"
+    ui_action 1 "失败服务" "danger"
+    ui_action 2 "运行中服务" "success"
+    ui_action 3 "按关键词查找" "action"
+    ui_action 4 "输入完整服务名" "action"
     ui_menu_footer "返回"
     ui_read_choice choice
     case "$choice" in

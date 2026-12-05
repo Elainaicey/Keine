@@ -2,13 +2,13 @@
 
 backups_list() {
   ui_page "配置备份" "按时间倒序显示快照、保护状态、备注与磁盘占用"
-  local snapshots=() snapshot count bytes state state_color label protection
+  local snapshots=() snapshot manifest count bytes state state_color label protection
   mapfile -t snapshots < <(backup_snapshots)
   ((${#snapshots[@]} > 0)) || { ui_empty "还没有配置备份"; return 0; }
   for snapshot in "${snapshots[@]}"; do
-    if backup_manifest "$snapshot" >/dev/null 2>&1; then
-      count="$(backup_manifest "$snapshot" | grep -c . || true)"
-      state="可恢复 · $count 个文件"
+    if manifest="$(backup_manifest "$snapshot")" && [[ -n "$manifest" ]]; then
+      count="$(grep -c . <<<"$manifest" || true)"
+      state="$count 个清单条目"
       state_color="$GREEN"
     else
       state="清单无效"
@@ -37,24 +37,17 @@ backups_recent_hint() {
 }
 
 backups_summary() {
-  local snapshots=() total newest oldest snapshot protected=0
+  local snapshots=() newest snapshot protected=0
   mapfile -t snapshots < <(backup_snapshots)
-  total="$(backup_total_bytes)"
   newest="${snapshots[0]:-—}"
-  if ((${#snapshots[@]} > 0)); then oldest="${snapshots[${#snapshots[@]}-1]}"; else oldest="—"; fi
   for snapshot in "${snapshots[@]}"; do
     backup_snapshot_protected "$snapshot" && protected=$((protected + 1))
   done
-  ui_panel_begin "备份存储"
+  ui_panel_begin "快照概览"
   ui_panel_kv "快照数量" "${#snapshots[@]} 份"
   ui_panel_kv "受保护" "$protected 份"
-  ui_panel_kv "总占用" "$(backup_human_bytes "$total")"
   ui_panel_kv "最新快照" "$newest"
-  ui_panel_kv "最早快照" "$oldest"
   ui_panel_end
-  if ((${#snapshots[@]} >= 50)) || { [[ "$total" =~ ^[0-9]+$ ]] && (( total >= 536870912 )); }; then
-    ui_hint "备份较多，可使用「清理历史快照」保留最近版本。"
-  fi
 }
 
 backups_inspect() {
@@ -89,18 +82,18 @@ backups_metadata() {
     label="$(backup_snapshot_label "$snapshot" 2>/dev/null || true)"
     ui_panel_kv "备注" "${label:-—}"
     ui_panel_end
-    ui_action 1 "设置备注" "action" "最多 60 个字符；留空会清除"
     if backup_snapshot_protected "$snapshot"; then
       ui_action 2 "取消保护" "warning" "之后可被手动删除或批量清理"
     else
       ui_action 2 "保护快照" "success" "批量清理和直接删除都会跳过"
     fi
+    ui_action 1 "修改备注" "action" "最多 60 个字符，留空清除"
     ui_menu_footer "返回"
     ui_read_choice choice
     case "$choice" in
       1)
-        label="$(read_input "快照备注" "$label")"
-        valid_backup_label "$label" || { warn "备注最多 60 个字符，且只能是单行文本。"; continue; }
+        label="$(read_input "新备注（留空清除）" "")"
+        valid_backup_label "$label" || { warn "备注最多 60 个字符，且只能是单行文本。"; pause; continue; }
         confirm "$([[ -n "$label" ]] && printf '更新' || printf '清除')快照 $snapshot 的备注？" || continue
         require_root
         backup_set_label "$snapshot" "$label" || return 1
@@ -122,7 +115,7 @@ backups_metadata() {
         fi
         ;;
       0) return 0 ;;
-      *) warn "未知选项" ;;
+      *) warn "请选择已显示的操作。"; pause ;;
     esac
   done
 }
@@ -181,11 +174,32 @@ backups_verify() {
   local snapshot
   backups_recent_hint
   snapshot="$(read_input "备份编号" "")"; [[ -n "$snapshot" ]] || return 0
-  ui_page "校验配置快照" "$snapshot · 检查清单格式与备份文件完整性"
+  ui_page "检查快照" "$snapshot · 检查清单与备份文件是否齐全"
   if backup_verify "$snapshot"; then
-    ui_success "快照结构完整，可以用于恢复。"
+    ui_success "清单中的备份文件齐全。"
   else
     ui_danger "快照校验失败，请勿使用它覆盖当前配置。"
+    return 1
+  fi
+}
+
+backups_choose_file() {
+  local manifest choice target index
+  local -a targets=()
+  manifest="$(backup_manifest "$1")" || { warn "快照不存在或清单不可读。"; return 1; }
+  while IFS= read -r target; do
+    safe_managed_path "$target" && targets+=("$target")
+  done <<<"$manifest"
+  ((${#targets[@]} > 0)) || { warn "清单中没有有效路径。"; return 1; }
+  for index in "${!targets[@]}"; do ui_item "$((index + 1))" "${targets[$index]}" >&2; done
+  choice="$(read_input "文件编号或完整路径（0 返回）" "0")"
+  [[ "$choice" != 0 ]] || return 0
+  if valid_uint_range "$choice" 1 "${#targets[@]}"; then
+    printf '%s' "${targets[$((10#$choice - 1))]}"
+  elif safe_managed_path "$choice" && grep -Fxq -- "$choice" <<<"$manifest"; then
+    printf '%s' "$choice"
+  else
+    warn "请选择清单中的文件。"
     return 1
   fi
 }
@@ -194,19 +208,26 @@ backups_compare() {
   local snapshot target source
   backups_recent_hint
   snapshot="$(read_input "备份编号" "")"; [[ -n "$snapshot" ]] || return 0
-  backup_manifest "$snapshot" >/dev/null || { warn "备份不存在或清单无效。"; return 1; }
-  printf '\n'; backup_manifest "$snapshot" | nl -ba
-  target="$(read_input "要比较的完整路径" "")"; [[ -n "$target" ]] || return 0
-  backup_manifest "$snapshot" | grep -Fxq "$target" || { warn "路径不在该备份清单中。"; return 1; }
-  source="$BACKUP_ROOT/$snapshot$target"
+  target="$(backups_choose_file "$snapshot")" || return 1
+  [[ -n "$target" ]] || return 0
+  source="$(backup_snapshot_file "$snapshot" "$target")" || { warn "备份内容缺失或路径不安全。"; return 1; }
   ui_page "比较配置" "$snapshot · $target"
-  [[ -e "$source" || -L "$source" ]] || { warn "备份内容不存在。"; return 1; }
   if [[ ! -e "$target" && ! -L "$target" ]]; then
     ui_status "当前文件" "不存在" "warn"
     ui_status "备份文件" "可用" "good"
     return 0
   fi
-  if cmp -s -- "$source" "$target"; then
+  if [[ -L "$source" || -L "$target" ]]; then
+    local saved_link current_link
+    saved_link="$(readlink -- "$source" || true)"
+    current_link="$(readlink -- "$target" || true)"
+    ui_kv "快照链接" "$(terminal_safe_text "${saved_link:-普通文件}")"
+    ui_kv "当前链接" "$(terminal_safe_text "${current_link:-普通文件}")"
+    if [[ "$saved_link" == "$current_link" ]]; then ui_success "链接目标一致。"; fi
+  elif [[ ! -f "$target" ]]; then
+    warn "当前路径不是普通文件。"
+    return 1
+  elif cmp -s -- "$source" "$target"; then
     ui_success "当前文件与备份内容一致。"
   else
     ui_status "比较结果" "内容已发生变化" "warn"
@@ -216,7 +237,7 @@ backups_compare() {
 }
 
 backups_delete_snapshot() {
-  local snapshot="$1" bytes count state
+  local snapshot="$1" bytes count state manifest
   backup_valid_snapshot "$snapshot" || { warn "备份编号格式无效。"; return 1; }
   [[ -d "$BACKUP_ROOT/$snapshot" && ! -L "$BACKUP_ROOT/$snapshot" ]] || { warn "备份不存在或不是安全目录。"; return 1; }
   if backup_snapshot_protected "$snapshot"; then
@@ -224,8 +245,8 @@ backups_delete_snapshot() {
     return 1
   fi
   bytes="$(backup_snapshot_bytes "$snapshot" 2>/dev/null || printf '0')"
-  if backup_manifest "$snapshot" >/dev/null 2>&1; then
-    count="$(backup_manifest "$snapshot" | grep -c . || true)"
+  if manifest="$(backup_manifest "$snapshot")"; then
+    count="$(grep -c . <<<"$manifest" || true)"
     state="$count 个文件"
   else
     state="清单无效，不能恢复"
@@ -256,6 +277,7 @@ backups_cleanup() {
   local candidates=()
   ui_page "清理历史快照" "只清理 keine 配置备份，不触碰业务数据"
   backups_summary
+  ui_kv "总占用" "$(backup_human_bytes "$(backup_total_bytes)")"
   ui_section "清理方式" "accent"
   ui_action 1 "保留最近若干份" "warning" "适合控制快照数量"
   ui_action 2 "删除早于若干天" "warning" "适合按维护周期清理"
@@ -265,7 +287,7 @@ backups_cleanup() {
     1)
       ui_hint "建议至少保留 10 份；当前操作中的快照始终受保护。"
       value="$(read_input "保留最近多少份" "20")"
-      if [[ ! "$value" =~ ^[0-9]+$ ]] || (( value < 1 || value > 10000 )); then
+      if ! valid_uint_range "$value" 1 10000; then
         warn "保留数量必须为 1 到 10000。"
         return 1
       fi
@@ -275,7 +297,7 @@ backups_cleanup() {
     2)
       ui_hint "例如 30 表示删除创建时间早于 30 天的快照。"
       value="$(read_input "删除早于多少天" "30")"
-      if [[ ! "$value" =~ ^[0-9]+$ ]] || (( value < 1 || value > 3650 )); then
+      if ! valid_uint_range "$value" 1 3650; then
         warn "天数必须为 1 到 3650。"
         return 1
       fi
@@ -318,10 +340,8 @@ backups_restore() {
   local snapshot target
   backups_recent_hint
   snapshot="$(read_input "备份编号" "")"; [[ -n "$snapshot" ]] || return 0
-  backup_manifest "$snapshot" >/dev/null || { warn "备份不存在或清单无效。"; return 1; }
-  printf '\n'; backup_manifest "$snapshot" | nl -ba
-  target="$(read_input "要恢复的完整路径" "")"; [[ -n "$target" ]] || return 0
-  backup_manifest "$snapshot" | grep -Fxq "$target" || { warn "路径不在该备份清单中。"; return 1; }
+  target="$(backups_choose_file "$snapshot")" || return 1
+  [[ -n "$target" ]] || return 0
   ui_hint "恢复会覆盖当前文件；若要保留当前版本，请先手动创建快照。"
   confirm "从 $snapshot 恢复 $target？" || return 0
   require_root
@@ -332,34 +352,34 @@ backups_restore() {
 backups_menu() {
   local choice
   while true; do
-    ui_page "手动备份管理"
+    ui_page "备份与恢复 › 配置快照"
     backups_summary
-    ui_section "创建与恢复" "accent"
+    ui_section "日常操作" primary
     ui_item 1 "创建配置快照"
-    ui_item 2 "恢复一个文件"
-    ui_section "查看与验证" "primary"
-    ui_item 3 "列出备份"
-    ui_item 4 "查看备份内容"
-    ui_item 5 "校验备份完整性"
+    ui_item 2 "浏览快照"
+    ui_item 3 "查看文件清单"
+    ui_item 4 "保护与备注"
+    ui_section "检查与恢复" primary
+    ui_item 5 "检查快照文件"
     ui_item 6 "与当前配置比较"
-    ui_item 7 "保护与备注"
-    ui_section "空间管理" "warning"
+    ui_action 7 "恢复一个文件" warning
+    ui_section "空间管理" primary
     ui_item 8 "删除一个快照"
     ui_item 9 "清理历史快照"
     ui_menu_footer "返回"
     ui_read_choice choice
     case "$choice" in
       1) backups_create || true ;;
-      2) backups_restore || true ;;
-      3) backups_list ;;
-      4) backups_inspect || true ;;
+      2) backups_list ;;
+      3) backups_inspect || true ;;
+      4) backups_metadata || true ;;
       5) backups_verify || true ;;
       6) backups_compare || true ;;
-      7) backups_metadata || true ;;
+      7) backups_restore || true ;;
       8) backups_delete || true ;;
       9) backups_cleanup || true ;;
       0) return 0 ;;
-      *) warn "未知选项"; continue ;;
+      *) warn "请选择菜单中的编号。" ;;
     esac
     pause
   done

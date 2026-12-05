@@ -234,23 +234,24 @@ docker_volume_backup_delete() {
 docker_volume_backups_menu() {
   local choice
   while true; do
-    ui_page "Docker / 卷备份"
-    ui_hint "数据库备份前请暂停写入；恢复会覆盖原卷。"
-    ui_item 1 "列出卷备份"
-    ui_item 2 "创建卷备份"
+    ui_page "备份与恢复 › Docker 卷"
+    ui_section "备份与校验" primary
+    ui_item 1 "创建卷备份"
+    ui_item 2 "浏览卷备份"
     ui_item 3 "校验卷备份"
-    ui_item 4 "恢复原卷"
-    ui_item 5 "删除一个卷备份"
+    ui_section "恢复与移除" primary
+    ui_action 4 "恢复原卷" warning "覆盖该卷的当前内容"
+    ui_action 5 "删除卷备份" danger "保留原卷"
     ui_menu_footer "返回"
     ui_read_choice choice
     case "$choice" in
-      1) docker_volume_backups_list ;;
-      2) docker_volume_backup_create || true ;;
+      1) docker_volume_backup_create || true ;;
+      2) docker_volume_backups_list ;;
       3) docker_volume_backup_verify || true ;;
       4) docker_volume_backup_restore || true ;;
       5) docker_volume_backup_delete || true ;;
       0) return 0 ;;
-      *) warn "未知选项"; continue ;;
+      *) warn "请选择菜单中的编号。" ;;
     esac
     pause
   done

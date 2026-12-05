@@ -57,26 +57,27 @@ forward_detail() {
     ui_panel_kv "开机启动" "$boot"
     [[ "${FORWARD_RULE[protocol]}" != udp ]] || ui_panel_kv "空闲回收" "${FORWARD_RULE[idle]} 秒"
     ui_panel_end
-    ui_section "规则管理" primary
-    ui_action 1 "修改规则" action
-    if [[ "$state" == active ]]; then ui_action 2 "停止转发" warning
-    else ui_action 2 "启动转发" success; fi
-    ui_action 3 "切换开机启动" warning
-    ui_section "诊断与访问" primary
+    ui_section "运行控制" primary
+    if [[ "$state" == active ]]; then ui_action 1 "停止转发" warning
+    else ui_action 1 "启动转发" success; fi
+    if [[ "$boot" == 开启 ]]; then ui_action 2 "禁用开机启动" warning
+    else ui_action 2 "启用开机启动" action; fi
+    ui_section "配置与检查" primary
+    ui_action 3 "修改规则" action
     ui_action 4 "查看日志" action
     ui_action 5 "检查目标" action
     ui_action 6 "主机防火墙" action
-    ui_section "操作" primary
     ui_action R "刷新状态" accent
+    ui_section "移除" primary
     ui_action D "删除规则" danger
     ui_menu_footer "返回"; ui_read_choice choice
     case "$choice" in
       0) return 0 ;;
-      1) forward_edit "$path" || true ;;
-      2)
+      3) forward_edit "$path" || true ;;
+      1)
         [[ "$state" != active ]] && FORWARD_RULE[active]=1 || FORWARD_RULE[active]=0
         if confirm "应用转发运行状态？"; then forward_save || true; fi ;;
-      3)
+      2)
         if [[ "$boot" == 开启 ]]; then FORWARD_RULE[boot]=0; else FORWARD_RULE[boot]=1; fi
         if [[ "$state" == active ]]; then FORWARD_RULE[active]=1; else FORWARD_RULE[active]=0; fi
         if confirm "修改此转发服务的开机策略？"; then forward_save || true; fi ;;
@@ -87,7 +88,7 @@ forward_detail() {
       6) security_firewall_manage; continue ;;
       R|r) continue ;;
       D|d) if confirm "停止并删除该转发？不移除 socat 或防火墙规则。"; then forward_remove "$path" || true; fi ;;
-      *) warn "未知选项" ;;
+      *) warn "请选择已显示的操作。" ;;
     esac
     pause
   done
@@ -100,6 +101,9 @@ forward_menu() {
     (( page*6 < ${#paths[@]} )) || page=0
     start=$((page*6))
     ui_page "TCP / UDP 转发"
+    ui_section "规则维护" primary
+    ui_action A "新建转发" success
+    ui_action I "socat 安装与更新" action
     ui_section "转发规则" primary
     for ((index=start; index<start+6 && index<${#paths[@]}; index++)); do
       if forward_load "${paths[$index]}"; then
@@ -109,9 +113,6 @@ forward_menu() {
     (( ${#paths[@]} > 0 )) || ui_empty "尚无转发规则"
     (( page == 0 )) || ui_action P "上一页" action
     (( start+6 >= ${#paths[@]} )) || ui_action N "下一页" action
-    ui_section "操作" primary
-    ui_action A "新建转发" success
-    ui_action I "安装 / 更新 socat" action
     ui_action R "刷新列表" accent
     ui_menu_footer "返回"; ui_read_choice choice
     case "$choice" in

@@ -1,6 +1,6 @@
 # TCP / UDP 端口转发
 
-入口：**网络管理 → TCP / UDP 转发**，或 `keine forward`。
+入口：**网络管理 → 转发与隧道 → TCP / UDP 转发**，或 `keine forward`。
 
 ## 创建规则
 

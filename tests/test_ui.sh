@@ -34,9 +34,6 @@ narrow_metrics="$(ui_metric_row "内存" "46%" "good" "磁盘" "81%" "warn" "失
 UI_WIDTH=80
 long_metrics="$(ui_metric_row "内存使用" "123456 MiB / 1024 MiB" "warn" "磁盘" "81%" "warn" "失败服务" "1" "bad")"
 [[ "$(grep -c '●' <<<"$long_metrics")" -eq 3 ]] || { printf 'FAIL: 长指标没有退化为逐行状态\n' >&2; exit 1; }
-long_pair="$(ui_action_pair 1 "重新验证官方软件仓库和候选版本及签名" "action" 2 "返回" "muted")"
-[[ "$(grep -c '\[' <<<"$long_pair")" -eq 2 ]] || { printf 'FAIL: 过长双列操作没有退化为纵向布局\n' >&2; exit 1; }
-
 banner="$(ui_banner)"
 if [[ "$banner" != *KEINE* || "$banner" == *SERVER* || "$banner" == *TOOLKIT* ]]; then
   printf 'FAIL: 首页品牌不一致\n' >&2; exit 1
@@ -59,6 +56,14 @@ narrow_footer="$(ui_menu_footer)"
   printf 'FAIL: 窄终端导航栏超宽或缺少首页入口\n' >&2; exit 1
 }
 # shellcheck disable=SC2034
+UI_WIDTH=32
+compact_footer="$(ui_menu_footer 取消配置并返回)"
+[[ "$(ui_display_width "$compact_footer")" -le 32 && "$compact_footer" == *'[H]'*'[Q]'* ]] || exit 1
+[[ "$(COLUMNS=40; ui_detect_width; printf '%s' "$UI_WIDTH")" == 40 ]] || exit 1
+[[ "$(DRY_RUN=1 ui_page 测试)" == *预览* ]] || exit 1
+eof_choice="$(selection=''; ui_read_choice selection 选择 3 </dev/null 2>/dev/null; printf '%s' "$selection")"
+[[ "$eof_choice" == 0 ]] || { printf 'FAIL: EOF 选择了可执行的菜单项\n' >&2; exit 1; }
+# shellcheck disable=SC2034
 UI_WIDTH=80
 long_state="$(ui_state_item 12 'Prometheus Node Exporter' 已安装 good)"
 [[ "$(grep -c . <<<"$long_state")" == 2 ]] || { printf 'FAIL: 长名称状态未退为纵向布局\n' >&2; exit 1; }
@@ -69,6 +74,8 @@ test_choice_assignment() {
   [[ "$choice" == 0 ]]
 }
 test_choice_assignment || { printf 'FAIL: 菜单默认输入未写入调用方\n' >&2; exit 1; }
+UI_TEST_CHOICE='  0  '
+test_choice_assignment || { printf 'FAIL: 菜单选项未忽略首尾空白\n' >&2; exit 1; }
 # 菜单退出发生在当前 Shell，不能继续执行后续动作。
 UI_TEST_CHOICE=q
 quit_output="$(ui_read_choice choice; printf 'unexpected')"
@@ -122,7 +129,7 @@ fi
       printf 'FAIL: 反向代理入口不是独立纵向菜单\n' >&2; exit 1;
     }
     detail_output="$(web_site_detail "$ROOT_DIR/VERSION")"
-    [[ "$detail_output" == *$'站点配置\n'*'[1]'*$'运行与服务\n'*'[5]'*$'移除\n'*'[8]'* ]] || exit 1
+    [[ "$detail_output" == *$'运行控制\n'*'[1]'*$'站点配置\n'*'[2]'*$'检查与关联管理\n'*'[5]'*$'移除\n'*'[8]'* ]] || exit 1
     [[ "$(grep -Ec '^  \[[1-8]\]' <<<"$detail_output")" == 8 ]] || {
       printf 'FAIL: 站点详情不是独立纵向菜单\n' >&2; exit 1;
     }
@@ -139,8 +146,6 @@ fi
   [[ "$normal" == '  <key>[3]</>  <title>测试</>' && "$state" == "$normal"* ]] || {
     printf 'FAIL: 普通入口和状态入口配色不同\n' >&2; exit 1;
   }
-  pair="$(ui_action_pair 1 测试 action 2 测试 action)"
-  [[ "$pair" == *'<key>[1]'* && "$pair" == *'<key>[2]'* ]] || exit 1
   [[ "$(ui_action 8 删除 danger)" == *'<danger>[8]'* ]] || exit 1
   web_output="$(web_menu)"; apps_output="$(apps_menu)"
   [[ "$web_output" != *'<accent>'* && "$apps_output" == *"$(ui_action 3 '反向代理与 HTTPS' action)"* &&

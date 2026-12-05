@@ -134,57 +134,66 @@ frp_mappings_menu() {
 }
 
 frp_role_menu() {
-  local role="$1" choice path unit state boot
+  local role="$1" choice path unit state boot configured
   frp_role_valid "$role" || return 1
   path="$(frp_config_path "$role")"; unit="$(frp_unit_path "$role")"; unit="${unit##*/}"
   while true; do
     ui_page "FRP / $([[ "$role" == frps ]] && printf 服务端 || printf 客户端)"
+    configured=0
     if [[ -f "$path" ]] && frp_load "$role"; then
+      configured=1
       state="$(service_state "$unit")"; boot="$(systemctl is-enabled "$unit" 2>/dev/null || true)"
       ui_kv "服务" "$state · 开机 ${boot:-未知}"
       ui_kv "控制端点" "${FRP_CONFIG[addr]}:${FRP_CONFIG[port]}"
       if [[ "$role" == frps ]]; then ui_kv "映射范围" "${FRP_CONFIG[proxy_addr]} · ${FRP_CONFIG[first]}–${FRP_CONFIG[last]}"
       else ui_kv "客户端" "${FRP_CONFIG[user]} · ${#FRP_MAPS[@]} 条映射"; fi
     else ui_note "尚无可读取的托管实例。"; fi
-    ui_section "配置与连接" primary
-    ui_action 1 "创建 / 修改配置" action
-    [[ "$role" != frpc ]] || ui_action 2 "TCP / UDP 映射" action
-    ui_action 3 "连接与配置检查" action
-    ui_action 4 "最近日志" action
-    ui_section "服务" primary
-    ui_action 5 "启动 / 停止" action
-    ui_action 6 "重启并验证" warning
-    ui_action 7 "切换开机启动" warning
+    if (( configured == 1 )); then
+      ui_section "运行控制" primary
+      if [[ "$state" == active ]]; then ui_action 1 "停止隧道" warning
+      else ui_action 1 "启动隧道" success; fi
+      ui_action 2 "重启并验证" warning
+      if [[ "$boot" == enabled ]]; then ui_action 3 "禁用开机启动" warning
+      else ui_action 3 "启用开机启动" action; fi
+    fi
+    ui_section "配置与检查" primary
+    ui_action 4 "创建 / 修改配置" action
+    [[ "$role" != frpc ]] || ui_action 5 "TCP / UDP 映射" action
+    ui_action 6 "连接与配置检查" action
+    ui_action 7 "最近日志" action
     ui_section "关联操作" primary
     ui_action I "安装 / 更新软件" action
     ui_action F "主机防火墙" action
-    [[ "$role" != frps ]] || ui_action W "反向代理与 HTTPS" action
     ui_action K "查看连接令牌" warning
-    ui_action D "移除托管实例" danger "保留软件"
     ui_action R "刷新状态" accent
+    ui_section "移除" primary
+    ui_action D "移除托管实例" danger "保留软件"
     ui_menu_footer "返回"; ui_read_choice choice
     case "$choice" in
       0) return 0 ;;
-      1) frp_edit "$role" || true ;;
-      2) if [[ "$role" == frpc ]]; then frp_mappings_menu || true; fi ;;
-      3) frp_diagnose "$role" || true ;;
-      4) frp_logs "$role" || true ;;
-      5|6|7)
-        if ! frp_owned "$role" || ! frp_load "$role"; then warn "请先创建完整的托管实例。"; pause; continue; fi
+      4) frp_edit "$role" || true ;;
+      5) if [[ "$role" == frpc ]]; then frp_mappings_menu || true; fi ;;
+      6) frp_diagnose "$role" || true ;;
+      7) frp_logs "$role" || true ;;
+      1|2|3)
+        if (( configured == 0 )) || ! frp_owned "$role" || ! frp_load "$role"; then
+          warn "请先创建完整的托管实例。"
+          pause
+          continue
+        fi
         frp_sync_runtime
         case "$choice" in
-          5) FRP_CONFIG[active]="$((1-FRP_CONFIG[active]))" ;;
-          6) FRP_CONFIG[active]=1 ;;
-          7) FRP_CONFIG[boot]="$((1-FRP_CONFIG[boot]))" ;;
+          1) if [[ "$state" == active ]]; then FRP_CONFIG[active]=0; else FRP_CONFIG[active]=1; fi ;;
+          2) FRP_CONFIG[active]=1 ;;
+          3) if [[ "$boot" == enabled ]]; then FRP_CONFIG[boot]=0; else FRP_CONFIG[boot]=1; fi ;;
         esac
-        if [[ "$choice" == 7 ]]; then ui_note "只修改开机策略，保持当前运行状态。"
+        if [[ "$choice" == 3 ]]; then ui_note "只修改开机策略，保持当前运行状态。"
         else ui_note "启停或重启会中断当前隧道。"; fi
         if confirm "应用 FRP 服务状态？"; then
-          if [[ "$choice" == 6 ]]; then frp_save restart || true; else frp_save || true; fi
+          if [[ "$choice" == 2 ]]; then frp_save restart || true; else frp_save || true; fi
         fi ;;
       I|i) catalog_item_menu "$role"; continue ;;
       F|f) security_firewall_manage; continue ;;
-      W|w) if [[ "$role" == frps ]]; then web_menu; fi; continue ;;
       K|k)
         require_root
         if (( DRY_RUN == 0 )) && frp_owned "$role" && frp_load "$role" && confirm "在当前终端显示连接令牌？请避免录屏或共享终端。"; then

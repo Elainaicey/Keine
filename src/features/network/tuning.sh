@@ -29,7 +29,7 @@ network_enable_bbr() {
   payload="$(printf '# Managed by keine\n# Previous: %s\nnet.core.default_qdisc = fq\nnet.ipv4.tcp_congestion_control = bbr\n' "$current")"
   config_file_write "$NETWORK_BBR_FILE" 0644 "$payload" network_bbr_apply_file || return 1
   audit "action=enable-bbr previous=$current"
-  ui_success "BBR 配置操作完成。"
+  (( DRY_RUN == 1 )) || ui_success "BBR 配置操作完成。"
 }
 
 network_restore_bbr() {
@@ -71,46 +71,48 @@ network_bbr_manage() {
   esac
 }
 
-network_set_address_preference() {
-  ui_page "IP 地址优先级" "设置 IPv4 优先或恢复系统默认地址选择"
-  ui_action 1 "IPv4 优先" "action"
-  ui_action 2 "恢复系统默认" "warning"
-  ui_menu_footer "取消"
-  local choice action="恢复系统默认地址选择"
-  ui_read_choice choice
-  [[ "$choice" == "1" || "$choice" == "2" ]] || return 0
-  if [[ "$choice" == "1" ]]; then
-    action="设置 IPv4 优先"
+network_address_preference_payload() {
+  local mode="$1" path="$2"
+  if [[ -f "$path" ]]; then
+    awk '
+      $0 == "# BEGIN keine" {if (seen || managed) invalid=1; seen=1; managed=1; next}
+      $0 == "# END keine" {if (!managed) invalid=1; managed=0; next}
+      !managed {print}
+      END {if (invalid || managed) exit 1}
+    ' "$path" || return 1
   fi
+  if [[ "$mode" == 1 ]]; then
+    printf '\n# BEGIN keine\nprecedence ::ffff:0:0/96 100\n# END keine\n'
+  fi
+}
+
+network_set_address_preference() {
+  local choice action config=/etc/gai.conf payload fingerprint mode=0644
+  ui_page "网络调优 › IP 地址优先级"
+  ui_action 1 "优先使用 IPv4" action
+  ui_action 2 "移除 keine 的优先级设置" warning "保留文件中其他规则"
+  ui_menu_footer "取消"
+  ui_read_choice choice
+  case "$choice" in
+    1) action="设置 IPv4 优先" ;;
+    2) action="移除 keine 的优先级设置" ;;
+    0) return 0 ;;
+    *) warn "请选择菜单中的编号。"; return 1 ;;
+  esac
+  config_file_safe "$config" || { warn "地址优先级文件不是安全的普通文件。"; return 1; }
+  fingerprint="$(changes_fingerprint "$config")" || return 1
+  payload="$(network_address_preference_payload "$choice" "$config")" || {
+    warn "现有配置的托管标记不完整或重复，请先检查 $config。"; return 1;
+  }
+  if [[ "$choice" == 2 ]] && { [[ ! -f "$config" ]] || ! grep -Fxq '# BEGIN keine' "$config"; }; then
+    info "没有需要移除的 keine 设置。"
+    return 0
+  fi
+  if [[ -f "$config" ]]; then mode="$(stat -c %a -- "$config")" || return 1; fi
   confirm "$action？" || return 0
   require_root
-  local config=/etc/gai.conf temporary=""
-  changes_prepare_file "$config" || { warn "无法登记 $config 的初始状态。"; return 1; }
-  if [[ "$DRY_RUN" -eq 1 ]]; then info "将更新 $config。"; return 0; fi
-  temporary="$(mktemp)" || { warn "无法创建地址优先级临时文件。"; return 1; }
-  if [[ -f "$config" ]]; then
-    awk '
-      $0 == "# BEGIN keine" {managed=1; next}
-      $0 == "# END keine" && managed {managed=0; next}
-      !managed {print}
-    ' "$config" >"$temporary" || { rm -f "$temporary"; warn "无法读取 $config。"; return 1; }
-  fi
-  if [[ "$choice" == "1" ]]; then
-    cat >>"$temporary" <<'EOF'
-
-# BEGIN keine
-precedence ::ffff:0:0/96 100
-# END keine
-EOF
-  fi
-  install -m 0644 "$temporary" "$config" || { rm -f "$temporary"; warn "无法更新 $config。"; return 1; }
-  rm -f "$temporary"
-  if [[ "$choice" == "1" ]]; then
-    grep -Fqx 'precedence ::ffff:0:0/96 100' "$config" || { warn "IPv4 优先级写入后验证失败。"; return 1; }
-  elif grep -Fq '# BEGIN keine' "$config"; then
-    warn "托管的地址优先级配置未完全移除。"
-    return 1
-  fi
+  [[ "$fingerprint" == "$(changes_fingerprint "$config")" ]] || { warn "配置在确认前已变化。"; return 1; }
+  config_file_write "$config" "$mode" "$payload" config_no_reload || return 1
   audit "action=set-address-preference mode=$choice"
-  ui_success "$action 完成"
+  (( DRY_RUN == 1 )) || ui_success "$action 完成。"
 }

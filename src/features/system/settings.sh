@@ -256,8 +256,6 @@ system_swap_manage() {
     ui_panel_kv "已用 / 总量" "$used_mb / $total_mb MiB"
     ui_panel_kv "工具托管" "$managed"
     ui_panel_end
-    ui_section "当前设备" "primary"
-    swapon --show 2>/dev/null || ui_empty "没有启用的 Swap 设备"
     ui_section "操作" "accent"
     if (( total_mb == 0 )); then ui_action 1 "创建 /swapfile" "success"; else ui_action 1 "创建 /swapfile" "muted" "系统已有 Swap"; fi
     if [[ "$managed" == "是" && "$swapfile_active" -eq 1 ]]; then
@@ -271,6 +269,8 @@ system_swap_manage() {
       ui_action 3 "临时停用" "muted" "仅控制工具创建的 Swap"
     fi
     ui_action 4 "删除托管 Swap" "danger" "同时移除 fstab 配置"
+    ui_section "当前设备" "primary"
+    swapon --show 2>/dev/null || ui_empty "没有启用的 Swap 设备"
     ui_menu_footer "返回"
     ui_read_choice action
     case "$action" in
@@ -285,53 +285,67 @@ system_swap_manage() {
 }
 
 system_time_sync() {
-  local timezone ntp synchronized local_time utc_time provider="" provider_state="未检测" action target
-  timezone="$(timedatectl show -p Timezone --value 2>/dev/null || printf '未知')"
-  ntp="$(timedatectl show -p NTP --value 2>/dev/null || printf 'no')"
-  synchronized="$(timedatectl show -p NTPSynchronized --value 2>/dev/null || printf 'no')"
-  local_time="$(date '+%Y-%m-%d %H:%M:%S %Z')"
-  utc_time="$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
-  for target in systemd-timesyncd.service chrony.service ntpsec.service ntp.service; do
-    if service_exists "$target"; then
-      provider="$target"
-      provider_state="$(service_state "$target")"
-      break
-    fi
+  local timezone ntp synchronized provider action target expected label
+  while true; do
+    timezone="$(timedatectl show -p Timezone --value 2>/dev/null || true)"
+    ntp="$(timedatectl show -p NTP --value 2>/dev/null || true)"
+    synchronized="$(timedatectl show -p NTPSynchronized --value 2>/dev/null || true)"
+    provider=""
+    for target in systemd-timesyncd.service chrony.service ntpsec.service ntp.service; do
+      if service_exists "$target"; then provider="$target"; break; fi
+    done
+
+    ui_page "基础设置 › 时间同步"
+    ui_panel_begin "时间状态"
+    ui_panel_kv "本地时间" "$(date '+%Y-%m-%d %H:%M:%S %Z')"
+    ui_panel_kv "UTC 时间" "$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+    ui_panel_kv "时区" "${timezone:-未知}"
+    case "$ntp" in
+      yes) ui_panel_kv "NTP" "● 已启用" "$GREEN" ;;
+      no) ui_panel_kv "NTP" "● 未启用" "$YELLOW" ;;
+      *) ui_panel_kv "NTP" "● 无法读取" "$YELLOW" ;;
+    esac
+    case "$synchronized" in
+      yes) ui_panel_kv "时钟同步" "已同步" "$GREEN" ;;
+      no) ui_panel_kv "时钟同步" "尚未同步" "$YELLOW" ;;
+      *) ui_panel_kv "时钟同步" "未知" ;;
+    esac
+    if [[ -n "$provider" ]]; then ui_panel_kv "同步服务" "$provider · $(service_state "$provider")"; fi
+    ui_panel_end
+
+    ui_section "运行控制" primary
+    case "$ntp" in
+      yes) target=false; expected=no; label="停用 NTP"; ui_action 1 "$label" warning ;;
+      no) target=true; expected=yes; label="启用 NTP"; ui_action 1 "$label" success ;;
+      *) target=""; ui_hint "请先检查 timedatectl 能否读取当前状态。" ;;
+    esac
+    [[ -z "$provider" ]] || ui_action 2 "同步服务与日志" action
+    ui_menu_footer "返回"
+    ui_read_choice action
+    case "$action" in
+      1)
+        if [[ -z "$target" ]]; then warn "无法确认 NTP 状态。"; pause; continue; fi
+        confirm "$label？" || continue
+        require_root
+        if ! run timedatectl set-ntp "$target"; then
+          warn "NTP 设置修改失败。"
+        elif (( DRY_RUN == 0 )); then
+          ntp="$(timedatectl show -p NTP --value 2>/dev/null || true)"
+          if [[ "$ntp" == "$expected" ]]; then
+            audit "action=set-time-sync enabled=$target"
+            ui_success "NTP 设置已更新。"
+          else
+            warn "系统未确认目标 NTP 状态。"
+          fi
+        fi
+        ;;
+      2)
+        if [[ -n "$provider" ]]; then services_select "$provider" || pause; continue; fi
+        warn "没有检测到可管理的时间同步服务。"
+        ;;
+      0) return 0 ;;
+      *) warn "请选择已显示的操作。" ;;
+    esac
+    pause
   done
-  ui_page "时间同步管理" "本地时间、NTP 状态与同步服务控制"
-  ui_panel_begin "时间状态"
-  ui_panel_kv "本地时间" "$local_time"
-  ui_panel_kv "UTC 时间" "$utc_time"
-  ui_panel_kv "时区" "$timezone"
-  if [[ "$ntp" == "yes" ]]; then ui_panel_kv "NTP" "● 已启用" "$GREEN"; else ui_panel_kv "NTP" "● 未启用" "$YELLOW"; fi
-  if [[ "$synchronized" == "yes" ]]; then ui_panel_kv "时钟同步" "● 已同步" "$GREEN"; else ui_panel_kv "时钟同步" "● 尚未同步" "$YELLOW"; fi
-  ui_panel_kv "同步服务" "${provider:-未检测到}"
-  ui_panel_kv "服务状态" "$provider_state"
-  ui_panel_end
-  ui_section "操作" "accent"
-  ui_action 1 "启用 NTP 时间同步" "success"
-  ui_action 2 "禁用 NTP 时间同步" "danger"
-  ui_action 3 "管理同步服务" "action" "查看日志、启停、重启与开机策略"
-  ui_menu_footer "返回"
-  ui_read_choice action
-  case "$action" in
-    1|2)
-      if [[ "$action" == "1" ]]; then target=true; else target=false; fi
-      confirm "将系统 NTP 设置为 $target？" || return 0
-      require_root
-      run timedatectl set-ntp "$target" || { warn "NTP 设置修改失败。"; return 1; }
-      if [[ "$DRY_RUN" -eq 0 ]]; then
-        ntp="$(timedatectl show -p NTP --value 2>/dev/null || true)"
-        if [[ "$target" == "true" && "$ntp" != "yes" ]]; then warn "系统没有确认 NTP 已启用。"; return 1; fi
-        if [[ "$target" == "false" && "$ntp" == "yes" ]]; then warn "系统仍报告 NTP 已启用。"; return 1; fi
-      fi
-      audit "action=set-time-sync enabled=$target"
-      ui_success "NTP 时间同步设置已更新"
-      ;;
-    3)
-      if [[ -n "$provider" ]]; then services_select "$provider"; else warn "没有检测到可管理的时间同步服务。"; fi
-      ;;
-    0) return 0 ;;
-    *) warn "未知选项"; return 1 ;;
-  esac
 }
